@@ -12,6 +12,10 @@ database/scores.db
 uploads/
 outputs/
 
+# Demo photos (prepared locally; only the README is tracked)
+demo/*
+!demo/README.md
+
 # Model weights
 recognition/weights/*.pt
 recognition/weights/*.onnx

@@ -15,10 +15,10 @@ from typing import Any, Dict, List, Optional
 
 import cv2
 import numpy as np
-from flask import Blueprint, jsonify, render_template, request
+from flask import Blueprint, abort, jsonify, render_template, request
 
 from calibration.auto_detect import detect_target, get_score_from_zones, get_score_touch_rule
-from config.settings import MODEL_CONFIDENCE, MODEL_PATH, SCORING_RULE
+from config.settings import DEMO_DIR, MODEL_CONFIDENCE, MODEL_PATH, SCORING_RULE
 from recognition.model import TargetModel, model_label
 from reporting.labels import CALIBRATION_METHOD_LABELS
 
@@ -173,6 +173,54 @@ def lab_analyze():
         results.append(res)
     # jsonify sorts dict keys, so the model order (session model first) is sent separately
     return jsonify({"photos": results, "order": keys, "min_conf": LAB_MIN_CONF})
+
+
+# ── Demo mode (/demo): prepared photos, no camera ────────────────────────
+
+_demo_cache: Dict[tuple, Dict[str, Any]] = {}
+
+
+def demo_photos() -> List[Path]:
+    if not DEMO_DIR.is_dir():
+        return []
+    return sorted(p for p in DEMO_DIR.iterdir() if p.suffix.lower() in IMAGE_EXT and p.is_file())
+
+
+@lab_bp.route("/demo")
+def demo_view():
+    try:
+        interval = min(60.0, max(2.0, float(request.args.get("interval", 8))))
+    except ValueError:
+        interval = 8.0
+    try:
+        conf = min(0.95, max(0.05, float(request.args.get("conf", MODEL_CONFIDENCE))))
+    except ValueError:
+        conf = MODEL_CONFIDENCE
+    rule = request.args.get("rule", SCORING_RULE)
+    return render_template("demo.html", interval=interval, conf=conf,
+                           rule=rule if rule in ("touch", "center") else "touch",
+                           demo_dir=str(DEMO_DIR))
+
+
+@lab_bp.route("/demo/list")
+def demo_list():
+    return jsonify({"photos": [p.name for p in demo_photos()], "dir": str(DEMO_DIR)})
+
+
+@lab_bp.route("/demo/photo/<path:name>")
+def demo_photo(name: str):
+    path = next((p for p in demo_photos() if p.name == name), None)
+    if path is None:
+        abort(404)
+    key = (path.name, path.stat().st_mtime)
+    if key not in _demo_cache:
+        frame = cv2.imread(str(path))
+        if frame is None:
+            return jsonify({"name": name, "error": "Не удалось прочитать изображение"}), 422
+        res = analyze_photo(frame, [next(iter(MODELS))])
+        res["name"] = path.name
+        _demo_cache[key] = res
+    return jsonify(_demo_cache[key])
 
 
 def match_holes(a: List[Dict[str, Any]], b: List[List[float]]) -> List[Optional[int]]:

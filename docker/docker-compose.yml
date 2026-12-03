@@ -42,6 +42,8 @@ services:
       # Trained weights are mounted from the host — replace best.pt and restart
       # without rebuilding the image. Read-only for safety.
       - ../shooting_recognition/recognition/weights:/app/recognition/weights:ro
+      # Photos for /demo: add or replace files on the host, no rebuild needed.
+      - ../shooting_recognition/demo:/app/demo:ro
       # Persistent runtime artifacts (uploads, generated reports, saved frames).
       - app-uploads:/app/uploads
       - app-outputs:/app/outputs
