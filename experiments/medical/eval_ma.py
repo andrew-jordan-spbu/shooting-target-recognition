@@ -25,6 +25,7 @@ from ma_classic import candidates, detect_cht, nms
 
 TOL_MIN = 5.0
 FPPI = (1, 2, 4, 8)
+CPM_FPPI = (0.125, 0.25, 0.5, 1, 2, 4, 8)   # ROC challenge FROC score (CPM)
 
 
 def load(item):
@@ -100,11 +101,13 @@ def metrics_at(m, thr):
         r = np.concatenate([[0], rec])
         ap = float(np.sum((r[1:] - r[:-1]) * pr))
     froc = {}
-    for f in FPPI:
+    for f in sorted(set(FPPI) | set(CPM_FPPI)):
         ok = cfp <= f * n_img
         froc[f] = float(rec[ok][-1]) if ok.any() else 0.0
+    cpm = float(np.mean([froc[f] for f in CPM_FPPI]))
     return {"P": P, "R": R, "F1": F1, "AP": ap, "thr": float(thr), "n_img": n_img, "n_gt": n_gt,
-            "froc": {str(f): froc[f] for f in FPPI}, "froc_mean": float(np.mean(list(froc.values()))),
+            "froc": {str(f): froc[f] for f in CPM_FPPI}, "froc_mean": float(np.mean([froc[f] for f in FPPI])),
+            "cpm": cpm,
             "count_acc": count_ok / n_img if n_img else 0.0}
 
 
@@ -196,7 +199,7 @@ def main():
             m.update(extra or {})
             res[ds] = m
             print(f"{name:8s} {ds:5s} P {m['P']:.3f} R {m['R']:.3f} F1 {m['F1']:.3f} AP {m['AP']:.3f} "
-                  f"FROC {m['froc_mean']:.3f} счёт±5% {m['count_acc']:.3f} (порог {thr:.3f})", flush=True)
+                  f"FROC {m['froc_mean']:.3f} CPM {m['cpm']:.3f} счёт±5% {m['count_acc']:.3f} (порог {thr:.3f})", flush=True)
         summary[name] = res
         json.dump(summary, open(out_dir / "summary.json", "w"), indent=1, ensure_ascii=False)
 

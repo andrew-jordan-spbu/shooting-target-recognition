@@ -103,3 +103,7 @@ experiments/**/results*/*
 # данные микроаневризм (IDRiD, DDR): нормированные снимки и тайлы YOLO — генерируются скриптами
 experiments/medical/data/
 !experiments/medical/results/ma_example.jpg
+
+# картинки для показа (experiments/figures) и результаты сравнения моделей — локально, в git только код
+experiments/figures/*.png
+experiments/holes/new/
