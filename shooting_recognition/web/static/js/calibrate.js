@@ -97,15 +97,38 @@ function drawZoneRing(z, selected) {
   }
 }
 
+// Keep one decimal: the 10-ring is only ~10 px wide on a typical photo,
+// so rounding to whole pixels on every mouse move visibly drifts the zones.
+function round1(v) { return Math.round(v * 10) / 10; }
+
 function scaleZone(z, ratio) {
   if (z.rx !== undefined && z.ry !== undefined) {
     return {
       ...z,
-      rx: Math.max(2, Math.round(z.rx * ratio)),
-      ry: Math.max(2, Math.round(z.ry * ratio)),
+      rx: Math.max(1, round1(z.rx * ratio)),
+      ry: Math.max(1, round1(z.ry * ratio)),
     };
   }
-  return { ...z, radius: Math.max(4, Math.round(z.radius * ratio)) };
+  return { ...z, radius: Math.max(4, round1(z.radius * ratio)) };
+}
+
+// Normalised radius of point (x, y) in the zone's own (rotated ellipse) frame:
+// 1 on the ring, <1 inside, >1 outside.
+function normRadius(z, x, y) {
+  const dx = x - z.cx, dy = y - z.cy;
+  if (z.rx === undefined || z.ry === undefined) return Math.hypot(dx, dy) / z.radius;
+  const a = (z.angle || 0) * Math.PI / 180;
+  const u =  dx * Math.cos(a) + dy * Math.sin(a);
+  const v = -dx * Math.sin(a) + dy * Math.cos(a);
+  return Math.hypot(u / z.rx, v / z.ry);
+}
+
+// Approximate pixel distance from (x, y) to the zone's ring along the ray
+// from the centre (exact for circles, good enough for picking ellipses).
+function ringDistance(z, x, y) {
+  const d = Math.hypot(x - z.cx, y - z.cy);
+  const nr = normRadius(z, x, y);
+  return nr > 0 ? Math.abs(d - d / nr) : Infinity;
 }
 
 function sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
@@ -339,18 +362,23 @@ canvas.addEventListener('mousedown', e => {
   const { x, y } = getCanvasPos(e);
   dragIdx = -1; dragMode = '';
 
+  // Pick the closest ring (true ellipse distance), not the first within tolerance.
+  let bestIdx = -1, bestDist = Infinity;
+  for (let i = 0; i < zones.length; i++) {
+    const d = ringDistance(zones[i], x, y);
+    if (d < bestDist) { bestDist = d; bestIdx = i; }
+  }
+  // The centre handle wins when the click is closer to it than to any ring:
+  // the 10-ring is so small that its edge is always near the centre.
+  let centreIdx = -1, centreDist = Infinity;
   for (let i = 0; i < zones.length; i++) {
     const d = Math.hypot(x - zones[i].cx, y - zones[i].cy);
-    if (Math.abs(d - effectiveR(zones[i])) <= 14) {
-      dragIdx = i; dragMode = 'resize'; break;
-    }
+    if (d < centreDist) { centreDist = d; centreIdx = i; }
   }
-  if (dragIdx === -1) {
-    for (let i = 0; i < zones.length; i++) {
-      if (Math.hypot(x - zones[i].cx, y - zones[i].cy) <= 16) {
-        dragIdx = i; dragMode = 'move'; break;
-      }
-    }
+  if (centreDist <= 12 && centreDist <= bestDist) {
+    dragIdx = centreIdx; dragMode = 'move';
+  } else if (bestDist <= 12) {
+    dragIdx = bestIdx; dragMode = 'resize';
   }
   render();
 });
@@ -370,9 +398,12 @@ canvas.addEventListener('mousemove', e => {
   const z = zones[dragIdx];
 
   if (dragMode === 'resize') {
-    const newR  = Math.max(4, Math.round(Math.hypot(x - z.cx, y - z.cy)));
-    const ratio = newR / effectiveR(z);
-    zones = zones.map(zz => scaleZone(zz, ratio));
+    // Scale so that the dragged ring passes through the cursor; for an ellipse
+    // that is exactly the normalised radius of the cursor in the ring's frame.
+    const ratio = normRadius(z, x, y);
+    if (ratio > 0 && isFinite(ratio) && effectiveR(z) * ratio >= 2) {
+      zones = zones.map(zz => scaleZone(zz, ratio));
+    }
   } else {
     const dx = x - z.cx, dy = y - z.cy;
     zones = zones.map(zz => ({ ...zz, cx: zz.cx + dx, cy: zz.cy + dy }));
