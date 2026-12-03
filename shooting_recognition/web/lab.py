@@ -20,7 +20,7 @@ from flask import Blueprint, abort, jsonify, render_template, request
 from calibration.auto_detect import detect_target, get_score_from_zones, get_score_touch_rule
 from config.settings import DEMO_DIR, MODEL_CONFIDENCE, MODEL_PATH, SCORING_RULE
 from recognition.model import TargetModel, model_label
-from reporting.labels import CALIBRATION_METHOD_LABELS
+from reporting.labels import calibration_label
 
 log = logging.getLogger(__name__)
 
@@ -117,7 +117,7 @@ def analyze_photo(frame: np.ndarray, model_keys: List[str],
         "preview": _preview(frame),
         "calibration": {
             "method": method,
-            "method_label": CALIBRATION_METHOD_LABELS.get(method, method or "не найдена"),
+            "method_label": calibration_label(method, calib.get("template")),
             "ms": round(calib_ms, 1),
             "zones": zones,
         },

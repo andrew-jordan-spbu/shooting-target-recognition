@@ -70,6 +70,8 @@ class LabelsTest(unittest.TestCase):
         self.assertEqual(rows["Порог уверенности"], "0,35")
         self.assertEqual(rows["Подсчёт"], "по касанию (ISSF)")
         self.assertEqual(rows["Калибровка"], "эллипс чёрного яблока, шаблон ISSF, поправлена вручную")
+        fitted = dict(settings_summary({}, {"method": "black_ellipse", "template": "fitted"}))
+        self.assertEqual(fitted["Калибровка"], "эллипс чёрного яблока, кольца по линиям мишени")
         self.assertEqual(settings_summary(None), [])
 
 

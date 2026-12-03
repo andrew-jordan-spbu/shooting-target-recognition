@@ -1,8 +1,20 @@
 {% extends "base.html" %}
 {% block title %}Новая сессия{% endblock %}
 {% block content %}
+{% if active %}
+<div class="card notice">
+  <p>Идёт сессия стрелка <b>{{ active.player_name }}</b>. Новую можно начать после её завершения.</p>
+  <div class="notice-actions">
+    <a class="btn btn-primary" href="{{ active.url }}">Вернуться к сессии</a>
+    <form action="{{ url_for('main.finish') }}" method="post">
+      <button type="submit" class="btn btn-secondary">⏹ Завершить сессию</button>
+    </form>
+  </div>
+</div>
+{% endif %}
 <div class="card">
   <h2>Новая сессия</h2>
+  {% if error %}<p class="form-error" role="alert">{{ error }}</p>{% endif %}
   <form action="/start" method="post" enctype="multipart/form-data">
 
     <div class="form-group">
