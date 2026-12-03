@@ -10,8 +10,8 @@ evtSource.onmessage = (e) => {
     const row = document.createElement('div');
     row.className = 'shot-row';
     row.innerHTML =
-      `<span class="shot-num">Shot #${data.shot_number}</span>` +
-      `<span class="shot-score score-${data.score}">${data.score} pts</span>`;
+      `<span class="shot-num">Выстрел ${data.shot_number}</span>` +
+      `<span class="shot-score score-${data.score}">${data.score} очк.</span>`;
     shotsList.prepend(row);
     totalScore.textContent = data.total;
   }

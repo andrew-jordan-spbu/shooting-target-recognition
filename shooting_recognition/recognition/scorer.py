@@ -1,4 +1,4 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from calibration.zone_store import ZoneStore
 from config.settings import SCORING_RULE
@@ -12,9 +12,11 @@ class ShotScorer:
     and resolves the score: calibration zones take priority over the model class.
     """
 
-    def __init__(self) -> None:
+    def __init__(self, rule: Optional[str] = None) -> None:
         self._zone_store = ZoneStore()
         self._prev_holes: List[Dict[str, Any]] = []
+        # "touch" (ISSF: a hole touching a line scores the higher zone) or "center"
+        self.rule = (rule or SCORING_RULE).lower()
 
     def find_new_holes(
         self, current_holes: List[Dict[str, Any]]
@@ -38,7 +40,7 @@ class ShotScorer:
         if self._zone_store.is_ready():
             cx, cy = hole["center"]
             box = hole.get("box")
-            if SCORING_RULE == "touch" and box:
+            if self.rule == "touch" and box:
                 # hole radius ~ quarter of (box width + box height)
                 hole_r = 0.25 * ((box[2] - box[0]) + (box[3] - box[1]))
                 zone_score = self._zone_store.score_for_hole(cx, cy, hole_r)

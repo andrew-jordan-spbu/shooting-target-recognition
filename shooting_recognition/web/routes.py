@@ -21,16 +21,18 @@ from capture.file_source import FileSource
 from capture.ip_stream import IPStreamSource
 from config.settings import (
     ALLOWED_IMAGE_EXT, ALLOWED_VIDEO_EXT,
-    CALIBRATION_FRAMES, OUTPUT_FOLDER, RTSP_URL, UPLOAD_FOLDER,
+    CALIBRATION_FRAMES, MODEL_CONFIDENCE, OUTPUT_FOLDER, RTSP_URL,
+    SCORING_RULE, UPLOAD_FOLDER,
 )
 from database.models import (
     add_shot, create_session, finish_session,
     get_session, get_session_shots, update_session_zones,
 )
 from motion.detector import MotionDetector
-from recognition.model import TargetModel
+from recognition.model import TargetModel, model_label
 from recognition.scorer import ShotScorer
 from reporting.csv_report import export_csv
+from reporting.labels import settings_summary
 from reporting.pdf_report import export_pdf
 
 log = logging.getLogger(__name__)
@@ -51,6 +53,7 @@ _state: dict = {
     "latest_frame": None,
     "calibration_frame": None,
     "calibration_zones": None,
+    "settings": {},
     "error": None,
 }
 _lock = threading.Lock()
@@ -67,7 +70,28 @@ def _allowed_file(filename: str) -> bool:
 
 @bp.route("/")
 def index():
-    return render_template("index.html", default_rtsp_url=RTSP_URL)
+    model = TargetModel()
+    return render_template(
+        "index.html",
+        default_rtsp_url=RTSP_URL,
+        model_label=model_label(),
+        model_mock=model.mock,
+        default_conf=round(MODEL_CONFIDENCE, 2),
+        default_rule=SCORING_RULE,
+    )
+
+
+def _session_settings(form) -> dict:
+    """Recognition settings chosen on the start page (validated, with defaults)."""
+    try:
+        conf = float(form.get("conf", MODEL_CONFIDENCE))
+    except (TypeError, ValueError):
+        conf = MODEL_CONFIDENCE
+    conf = round(min(0.95, max(0.05, conf)), 2)
+    rule = form.get("scoring_rule", SCORING_RULE)
+    if rule not in ("touch", "center"):
+        rule = SCORING_RULE
+    return {"model": model_label(), "conf": conf, "scoring_rule": rule}
 
 
 @bp.route("/start", methods=["POST"])
@@ -77,7 +101,7 @@ def start():
 
     with _lock:
         if _state["running"]:
-            return jsonify({"error": "Session already running"}), 400
+            return jsonify({"error": "Сессия уже идёт"}), 400
 
     source: tuple
     if source_type == "usb":
@@ -85,21 +109,22 @@ def start():
     elif source_type == "ip":
         rtsp_url = (request.form.get("rtsp_url") or "").strip()
         if not rtsp_url:
-            return jsonify({"error": "RTSP URL is required"}), 400
+            return jsonify({"error": "Нужен адрес RTSP"}), 400
         source = ("ip", rtsp_url)
     elif source_type == "file":
         f = request.files.get("video_file")
         if not f or not _allowed_file(f.filename):
-            return jsonify({"error": "Invalid or missing file"}), 400
+            return jsonify({"error": "Файл не выбран или формат не поддерживается"}), 400
         UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
         fname = secure_filename(f.filename)
         fpath = UPLOAD_FOLDER / fname
         f.save(str(fpath))
         source = ("file", str(fpath))
     else:
-        return jsonify({"error": "Unknown source type"}), 400
+        return jsonify({"error": "Неизвестный тип источника"}), 400
 
-    session_id = create_session(player_name)
+    settings = _session_settings(request.form)
+    session_id = create_session(player_name, settings=settings)
     with _lock:
         _state.update({
             "running": True,
@@ -112,10 +137,11 @@ def start():
             "latest_frame": None,
             "calibration_frame": None,
             "calibration_zones": None,
+            "settings": settings,
             "error": None,
         })
 
-    t = threading.Thread(target=_run_pipeline, args=(source,), daemon=True)
+    t = threading.Thread(target=_run_pipeline, args=(source, settings), daemon=True)
     t.start()
     return redirect(url_for("main.calibrate_view"))
 
@@ -201,6 +227,13 @@ def save_calibration_zones():
     if not data or "zones" not in data:
         return jsonify({"error": "Invalid zone data"}), 400
 
+    with _lock:
+        detected = _state.get("calibration_zones") or {}
+    # Keep what the client did not send (e.g. frame_shape) from the detection.
+    for key in ("frame_shape", "template", "cx", "cy", "outer_radius"):
+        if key in detected and key not in data:
+            data[key] = detected[key]
+
     store = ZoneStore()
     store.save(data)
 
@@ -243,7 +276,8 @@ def session_view():
     with _lock:
         if not _state["calibration_done"]:
             return redirect(url_for("main.calibrate_view"))
-    return render_template("session.html")
+        summary = settings_summary(_state.get("settings"), _state.get("calibration_zones"))
+    return render_template("session.html", summary=summary)
 
 
 @bp.route("/stream")
@@ -328,6 +362,8 @@ def result_view(session_id: int):
         shots=shots,
         total=total,
         safe_name=safe_name,
+        summary=settings_summary(
+            (session or {}).get("settings"), (session or {}).get("calibration_zones")),
     )
 
 
@@ -335,7 +371,7 @@ def result_view(session_id: int):
 def download(filename: str):
     path = OUTPUT_FOLDER / filename
     if not path.exists():
-        return "File not found", 404
+        return "Файл не найден", 404
     return send_file(str(path), as_attachment=True)
 
 
@@ -343,10 +379,11 @@ def download(filename: str):
 # Background pipeline
 # ---------------------------------------------------------------------------
 
-def _run_pipeline(source_tuple: tuple) -> None:
+def _run_pipeline(source_tuple: tuple, settings: dict | None = None) -> None:
     src_type, src_val = source_tuple
-    model = TargetModel()
-    scorer = ShotScorer()
+    settings = settings or {}
+    model = TargetModel(conf=settings.get("conf"))
+    scorer = ShotScorer(rule=settings.get("scoring_rule"))
     motion = MotionDetector()
     zone_store = ZoneStore()
     frame_count = 0
@@ -385,7 +422,11 @@ def _run_pipeline(source_tuple: tuple) -> None:
                     )
                     if run_detect:
                         try:
+                            t0 = time.perf_counter()
                             zones_data = detect_target(frame)
+                            if zones_data:
+                                zones_data["detect_ms"] = round(
+                                    (time.perf_counter() - t0) * 1000.0, 1)
                         except Exception:
                             log.exception("detect_target failed")
                             zones_data = None

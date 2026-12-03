@@ -1,18 +1,23 @@
 {% extends "base.html" %}
-{% block title %}Live Session{% endblock %}
+{% block title %}Сессия{% endblock %}
 {% block content %}
 <div class="session-layout">
   <div class="video-pane">
-    <img id="video-feed" src="/stream" alt="Live feed">
+    <img id="video-feed" src="/stream" alt="Видео">
   </div>
   <div class="score-pane">
-    <h3>Live Score</h3>
+    <h3>Счёт</h3>
+    {% if summary %}
+    <ul class="settings-summary compact">
+      {% for label, value in summary %}<li><span>{{ label }}:</span> {{ value }}</li>{% endfor %}
+    </ul>
+    {% endif %}
     <div id="shots-list"></div>
     <div class="score-total">
-      Total: <span id="total-score">0</span>
+      Сумма: <span id="total-score">0</span>
     </div>
-    <form action="/finish" method="post" onsubmit="return confirm('Finish session and generate report?')">
-      <button type="submit" class="btn btn-danger">⏹ Finish Session</button>
+    <form action="/finish" method="post" onsubmit="return confirm('Завершить сессию и сформировать отчёт?')">
+      <button type="submit" class="btn btn-danger">⏹ Завершить сессию</button>
     </form>
   </div>
 </div>

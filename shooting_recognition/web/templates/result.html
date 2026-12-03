@@ -1,19 +1,24 @@
 {% extends "base.html" %}
-{% block title %}Results{% endblock %}
+{% block title %}Результаты{% endblock %}
 {% block content %}
 <div class="card" style="max-width:680px">
-  <h2>Session Results</h2>
+  <h2>Результаты сессии</h2>
   {% if session %}
-  <p style="color:#aaa;margin-bottom:16px">
-    Player: <strong style="color:#e0e0e0">{{ session.player_name }}</strong>
+  <p style="color:#aaa;margin-bottom:8px">
+    Стрелок: <strong style="color:#e0e0e0">{{ session.player_name }}</strong>
     &nbsp;|&nbsp; {{ session.started_at[:10] if session.started_at else '' }}
   </p>
+  {% endif %}
+  {% if summary %}
+  <ul class="settings-summary">
+    {% for label, value in summary %}<li><span>{{ label }}:</span> {{ value }}</li>{% endfor %}
+  </ul>
   {% endif %}
 
   {% if shots %}
   <table class="table">
     <thead>
-      <tr><th>Shot #</th><th>Score</th><th>Cumulative</th><th>Time</th></tr>
+      <tr><th>№</th><th>Очки</th><th>Сумма</th><th>Уверенность</th><th>Время</th></tr>
     </thead>
     <tbody>
       {% set ns = namespace(cum=0) %}
@@ -23,21 +28,22 @@
           <td>{{ s.shot_number }}</td>
           <td class="score-cell score-{{ s.score }}">{{ s.score }}</td>
           <td>{{ ns.cum }}</td>
-          <td>{{ s.timestamp[:19] if s.timestamp else '' }}</td>
+          <td>{{ ('%.2f'|format(s.confidence or 0)).replace('.', ',') }}</td>
+          <td>{{ s.timestamp[11:19] if s.timestamp else '' }}</td>
         </tr>
       {% endfor %}
     </tbody>
   </table>
   {% else %}
-  <p style="color:#888">No shots recorded.</p>
+  <p style="color:#888">Выстрелов не зафиксировано.</p>
   {% endif %}
 
-  <div class="result-total">Total: {{ total }} / {{ shots|length * 10 }}</div>
+  <div class="result-total">Итого: {{ total }} из {{ shots|length * 10 }}</div>
 
   <div class="result-actions">
     <a class="btn btn-secondary" href="/download/session_{{ session_id }}_{{ safe_name }}.csv">⬇ CSV</a>
     <a class="btn btn-secondary" href="/download/session_{{ session_id }}_{{ safe_name }}.pdf">⬇ PDF</a>
-    <a class="btn btn-primary" href="/">New Session</a>
+    <a class="btn btn-primary" href="/">Новая сессия</a>
   </div>
 </div>
 {% endblock %}

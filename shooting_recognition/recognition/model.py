@@ -1,46 +1,63 @@
 import random
+import threading
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import numpy as np
 
 from config.settings import DEVICE, HOLE_CLASSES, MODEL_CONFIDENCE, MODEL_PATH, SCORE_CLASSES
 
-_model = None
-_mock_mode: bool = False
+# Loaded detectors, keyed by resolved weights path; each file is loaded once
+# per process. None marks a path that failed to load (→ mock mode).
+_models: Dict[str, Any] = {}
+_models_lock = threading.Lock()
 
 
-def _load_model() -> None:
-    global _model, _mock_mode
-    if not Path(MODEL_PATH).exists():
-        print(f"[WARNING] Model not found at {MODEL_PATH}. Running in mock mode.")
-        _mock_mode = True
-        return
-    try:
-        from ultralytics import YOLO
-        _model = YOLO(str(MODEL_PATH))
-        _model.to(DEVICE)
-        _mock_mode = False
-        print(f"[INFO] Model loaded on device={DEVICE}")
-    except Exception as exc:
-        print(f"[WARNING] Model load failed ({exc}). Running in mock mode.")
-        _mock_mode = True
+def _get_detector(path: Path):
+    key = str(Path(path).resolve())
+    with _models_lock:
+        if key in _models:
+            return _models[key]
+        detector = None
+        if not Path(path).exists():
+            print(f"[WARNING] Model not found at {path}. Running in mock mode.")
+        else:
+            try:
+                from ultralytics import YOLO   # dispatches to RTDETR for RT-DETR checkpoints
+                detector = YOLO(str(path))
+                detector.to(DEVICE)
+                print(f"[INFO] Model {Path(path).name} loaded on device={DEVICE}")
+            except Exception as exc:
+                print(f"[WARNING] Model load failed ({exc}). Running in mock mode.")
+        _models[key] = detector
+        return detector
 
 
 class TargetModel:
-    """YOLOv8 inference wrapper with MPS/CUDA/CPU device selection."""
+    """YOLOv8 / RT-DETR inference wrapper with MPS/CUDA/CPU device selection.
 
-    def __init__(self) -> None:
-        _load_model()
+    model_path and conf default to MODEL_PATH and MODEL_CONFIDENCE from the
+    config, so existing callers keep their behaviour.
+    """
 
-    def detect(self, frame: np.ndarray) -> List[Dict[str, Any]]:
+    def __init__(self, model_path: Optional[Path] = None,
+                 conf: Optional[float] = None) -> None:
+        self.model_path = Path(model_path or MODEL_PATH)
+        self.conf = MODEL_CONFIDENCE if conf is None else float(conf)
+        self._detector = _get_detector(self.model_path)
+
+    @property
+    def mock(self) -> bool:
+        return self._detector is None
+
+    def detect(self, frame: np.ndarray, conf: Optional[float] = None) -> List[Dict[str, Any]]:
         """Return list of detected bullet holes with score, box, confidence."""
-        if _mock_mode:
+        if self.mock:
             return self._mock_detect(frame)
-        return self._real_detect(frame)
+        return self._real_detect(frame, self.conf if conf is None else conf)
 
-    def _real_detect(self, frame: np.ndarray) -> List[Dict[str, Any]]:
-        results = _model(frame, conf=MODEL_CONFIDENCE, device=DEVICE, verbose=False)
+    def _real_detect(self, frame: np.ndarray, conf: float) -> List[Dict[str, Any]]:
+        results = self._detector(frame, conf=conf, device=DEVICE, verbose=False)
         holes: List[Dict[str, Any]] = []
         for result in results:
             for box in result.boxes:
@@ -80,3 +97,24 @@ class TargetModel:
             "box": [cx - r, cy - r, cx + r, cy + r],
             "center": [float(cx), float(cy)],
         }]
+
+
+def arch_name(train_model: str, fallback: str = "") -> str:
+    """'yolov8m.pt' → 'YOLOv8m', 'rtdetr-l.pt' → 'RT-DETR-L' (base weights from train_args)."""
+    stem = Path(str(train_model or "")).stem.lower()
+    if stem.startswith("rtdetr"):
+        return "RT-DETR-" + stem.split("-", 1)[1].upper() if "-" in stem else "RT-DETR"
+    if stem.startswith("yolo"):
+        return "YOLO" + stem[4:]
+    return fallback
+
+
+def model_label(model_path: Optional[Path] = None) -> str:
+    """Human-readable architecture of the weights file, e.g. 'YOLOv8m'."""
+    path = Path(model_path or MODEL_PATH)
+    detector = _get_detector(path)
+    if detector is None:
+        return path.name
+    ckpt = getattr(detector, "ckpt", None) or {}
+    return arch_name((ckpt.get("train_args") or {}).get("model"),
+                     fallback=type(detector.model).__name__)

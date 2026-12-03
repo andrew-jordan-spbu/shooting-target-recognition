@@ -30,11 +30,12 @@ def release_connection(conn) -> None:
 
 
 def init_db() -> None:
-    sql = (Path(__file__).parent / "migrations" / "001_init.sql").read_text()
+    """Apply every migrations/*.sql in name order (all of them are idempotent)."""
     conn = get_connection()
     try:
         with conn.cursor() as cur:
-            cur.execute(sql)
+            for sql_file in sorted((Path(__file__).parent / "migrations").glob("*.sql")):
+                cur.execute(sql_file.read_text())
         conn.commit()
     finally:
         release_connection(conn)

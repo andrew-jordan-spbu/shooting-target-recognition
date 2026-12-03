@@ -1,46 +1,72 @@
 {% extends "base.html" %}
-{% block title %}New Session{% endblock %}
+{% block title %}Новая сессия{% endblock %}
 {% block content %}
 <div class="card">
-  <h2>New Session</h2>
+  <h2>Новая сессия</h2>
   <form action="/start" method="post" enctype="multipart/form-data">
 
     <div class="form-group">
-      <label>Player Name</label>
-      <input type="text" name="player_name" placeholder="Enter name" required>
+      <label>Имя стрелка</label>
+      <input type="text" name="player_name" placeholder="Введите имя" required>
     </div>
 
     <div class="form-group">
-      <label>Video Source</label>
+      <label>Источник</label>
       <div class="radio-group">
-        <label><input type="radio" name="source_type" value="usb" checked onchange="showSource('usb')"> USB Camera</label>
-        <label><input type="radio" name="source_type" value="ip" onchange="showSource('ip')"> IP Camera (RTSP)</label>
-        <label><input type="radio" name="source_type" value="file" onchange="showSource('file')"> Upload File</label>
+        <label><input type="radio" name="source_type" value="usb" checked onchange="showSource('usb')"> USB-камера</label>
+        <label><input type="radio" name="source_type" value="ip" onchange="showSource('ip')"> IP-камера (RTSP)</label>
+        <label><input type="radio" name="source_type" value="file" onchange="showSource('file')"> Файл (фото или видео)</label>
       </div>
     </div>
 
     <div id="src-usb" class="source-opts">
-      <label>Camera Index</label>
+      <label>Номер камеры</label>
       <select name="camera_index">
-        <option value="0">0 (default)</option>
+        <option value="0">0 (по умолчанию)</option>
         <option value="1">1</option>
         <option value="2">2</option>
       </select>
     </div>
 
     <div id="src-ip" class="source-opts hidden">
-      <label>RTSP URL</label>
+      <label>Адрес RTSP</label>
       <input type="text" name="rtsp_url"
              value="{{ default_rtsp_url }}"
              placeholder="rtsp://192.168.1.100/stream">
     </div>
 
     <div id="src-file" class="source-opts hidden">
-      <label>Select video or photo</label>
+      <label>Выберите фото или видео</label>
       <input type="file" name="video_file" accept="video/*,image/jpeg,image/png">
     </div>
 
-    <button type="submit" class="btn btn-primary" style="margin-top:20px;width:100%">▶ Start Session</button>
+    <details class="settings-block">
+      <summary>Настройки распознавания</summary>
+
+      <div class="form-group">
+        <label>Модель</label>
+        <p class="settings-static">{{ model_label }}{% if model_mock %} — <span class="warn">весов нет, имитационный режим</span>{% endif %}</p>
+      </div>
+
+      <div class="form-group">
+        <label for="conf">Порог уверенности: <output id="conf-out">{{ ('%.2f'|format(default_conf)).replace('.', ',') }}</output></label>
+        <input type="range" id="conf" name="conf" min="0.05" max="0.95" step="0.05"
+               value="{{ default_conf }}"
+               oninput="document.getElementById('conf-out').value = Number(this.value).toFixed(2).replace('.', ',')">
+        <p class="settings-help">Ниже — больше найденных пробоин и больше ложных срабатываний.</p>
+      </div>
+
+      <div class="form-group">
+        <label>Правило подсчёта</label>
+        <div class="radio-group">
+          <label><input type="radio" name="scoring_rule" value="touch" {% if default_rule == 'touch' %}checked{% endif %}> По касанию (ISSF)</label>
+          <label><input type="radio" name="scoring_rule" value="center" {% if default_rule == 'center' %}checked{% endif %}> По центру пробоины</label>
+        </div>
+        <p class="settings-help">По касанию: пробоина, задевшая линию, засчитывается в старшую зону.</p>
+      </div>
+    </details>
+
+    <button type="submit" class="btn btn-primary" style="margin-top:20px;width:100%">▶ Начать сессию</button>
   </form>
 </div>
 {% endblock %}
