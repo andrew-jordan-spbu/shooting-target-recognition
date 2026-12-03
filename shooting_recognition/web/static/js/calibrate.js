@@ -32,6 +32,7 @@ const METHOD_LABELS = {
   rings:         'запасной метод: поиск колец',
   semi_manual:   'полуавтоматическая разметка',
 };
+const FITTED_RINGS_LABEL = 'эллипс чёрного яблока, кольца по линиям мишени';
 
 // ── Mode switching ────────────────────────────────────────────────────────
 
@@ -328,7 +329,9 @@ function showMethod() {
   if (!methodEl) return;
   const method = mode === 'semi' ? 'semi_manual' : autoMeta.method;
   if (!method) { methodEl.textContent = ''; return; }
-  let text = 'Метод: ' + (METHOD_LABELS[method] || method);
+  const label = method === 'black_ellipse' && autoMeta.template === 'fitted'
+    ? FITTED_RINGS_LABEL : (METHOD_LABELS[method] || method);
+  let text = 'Метод: ' + label;
   if (mode !== 'semi' && autoMeta.detect_ms != null) text += `, ${Math.round(autoMeta.detect_ms)} мс`;
   if (zonesEdited && mode !== 'semi') text += ' · зоны поправлены вручную';
   methodEl.textContent = text;

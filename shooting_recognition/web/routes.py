@@ -70,7 +70,20 @@ def _allowed_file(filename: str) -> bool:
 
 @bp.route("/")
 def index():
+    return _render_index()
+
+
+def _render_index(error: str | None = None, status: int = 200):
+    """Start page; shows the running session (if any) and a form error inline."""
     model = TargetModel()
+    with _lock:
+        active = None
+        if _state["running"]:
+            active = {
+                "player_name": _state["player_name"],
+                "url": url_for("main.session_view") if _state["calibration_done"]
+                else url_for("main.calibrate_view"),
+            }
     return render_template(
         "index.html",
         default_rtsp_url=RTSP_URL,
@@ -78,7 +91,9 @@ def index():
         model_mock=model.mock,
         default_conf=round(MODEL_CONFIDENCE, 2),
         default_rule=SCORING_RULE,
-    )
+        active=active,
+        error=error,
+    ), status
 
 
 def _session_settings(form) -> dict:
@@ -100,8 +115,10 @@ def start():
     player_name = (request.form.get("player_name") or "Player").strip()
 
     with _lock:
-        if _state["running"]:
-            return jsonify({"error": "Сессия уже идёт"}), 400
+        busy = _state["running"]
+    if busy:
+        return _render_index("Предыдущая сессия ещё идёт: вернитесь к ней или завершите её, "
+                             "чтобы начать новую.", 409)
 
     source: tuple
     if source_type == "usb":
@@ -109,19 +126,19 @@ def start():
     elif source_type == "ip":
         rtsp_url = (request.form.get("rtsp_url") or "").strip()
         if not rtsp_url:
-            return jsonify({"error": "Нужен адрес RTSP"}), 400
+            return _render_index("Нужен адрес RTSP", 400)
         source = ("ip", rtsp_url)
     elif source_type == "file":
         f = request.files.get("video_file")
         if not f or not _allowed_file(f.filename):
-            return jsonify({"error": "Файл не выбран или формат не поддерживается"}), 400
+            return _render_index("Файл не выбран или формат не поддерживается", 400)
         UPLOAD_FOLDER.mkdir(parents=True, exist_ok=True)
         fname = secure_filename(f.filename)
         fpath = UPLOAD_FOLDER / fname
         f.save(str(fpath))
         source = ("file", str(fpath))
     else:
-        return jsonify({"error": "Неизвестный тип источника"}), 400
+        return _render_index("Неизвестный тип источника", 400)
 
     settings = _session_settings(request.form)
     session_id = create_session(player_name, settings=settings)
