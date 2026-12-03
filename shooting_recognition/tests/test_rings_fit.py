@@ -64,10 +64,17 @@ class RingsFitTest(unittest.TestCase):
         bull, step = 45, 1.33
         radii = {10: bull}
         radii.update({n: bull * (1 + (10 - n) * step) for n in range(9, 5, -1)})
-        calib = detect_by_bull(draw_target(radii, 10, squash=0.85))
+        calib = detect_by_bull(draw_target(radii, 10, squash=0.93))
         self.assertEqual(calib["template"], "fitted")
         self.assertEqual(calib["bull_zone"], 10)
         self.assertRadii(zone_radii(calib), radii)
+
+    def test_steep_view_keeps_issf_template(self):
+        bull, step = 50, 0.62
+        radii = {10: bull * 0.43, 9: bull}
+        radii.update({n: bull * (1 + (9 - n) * step) for n in range(8, 0, -1)})
+        calib = detect_by_bull(draw_target(radii, 9, squash=0.7))
+        self.assertEqual(calib["template"], DEFAULT_TEMPLATE)
 
     def test_uniform_rings_bull_7_to_10(self):
         bull, step = 100, 0.31

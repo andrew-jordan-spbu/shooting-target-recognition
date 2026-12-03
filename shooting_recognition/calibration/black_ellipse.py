@@ -173,7 +173,7 @@ _RING_COUNT_POW = 0.6  # reward for each additional ring explained
 _ALT_MIN_RINGS = 3     # rings outside the bull needed to trust a non-ISSF layout
 _ALT_MIN_SEPARATION = 2.2  # weakest fitted line / strongest gap between lines
 _ISSF_LIKE_STEP = 0.25    # relative step difference still treated as an ISSF-like target
-_ALT_MIN_AXIS_RATIO = 0.8  # bull minor/major axis: under steeper views the rings are not
+_ALT_MIN_AXIS_RATIO = 0.9  # bull minor/major axis: under steeper views the rings are not
                            # similar ellipses any more and the ISSF template is kept
 
 
@@ -338,7 +338,7 @@ def fit_rings(frame: np.ndarray, ell: Ellipse) -> Optional[dict]:
     n_ok = int(np.argmin(np.append(~np.isnan(L) & ~np.isnan(M), False)))
     issf = float(np.mean(L[:n_ok]) - np.mean(M[:n_ok])) * n_ok ** _RING_COUNT_POW if n_ok >= 2 else 0.0
     if (contrast < _ALT_MIN_CONTRAST * nj ** _RING_COUNT_POW or contrast < _ALT_GAIN * max(issf, 0.0)
-            or (abs(step / ISSF_STEP - 1) < _ALT_MIN_STEP_DIFF and abs(first - 1 - step) < 0.1 * step)):
+            or abs(step / ISSF_STEP - 1) < _ALT_MIN_STEP_DIFF):
         return None
 
     m, step_in = _fit_inner(prof, drho, step)
