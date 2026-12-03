@@ -9,6 +9,8 @@ load_dotenv(BASE_DIR / ".env")
 
 # --- Paths ---
 UPLOAD_FOLDER    = BASE_DIR / "uploads"
+# Photos shown in demo mode (/demo), in name order. Prepared in advance; no camera needed.
+DEMO_DIR         = Path(os.getenv("DEMO_DIR", str(BASE_DIR / "demo")))
 OUTPUT_FOLDER    = BASE_DIR / "outputs" / "reports"
 MODEL_PATH       = BASE_DIR / "recognition" / "weights" / "best.pt"
 CALIBRATION_PATH = BASE_DIR / "calibration" / "zones.json"

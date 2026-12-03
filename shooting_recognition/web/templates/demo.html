@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Демо — подсчёт очков</title>
+  <style>
+    :root { --bg: #0b0d12; --panel: #141822; --line: #262b38; --text: #e8eaf0; --dim: #8b93a7;
+            --accent: #38bdf8; --bull: #22c55e; --outer: #f59e0b; }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body { height: 100%; background: var(--bg); color: var(--text);
+                 font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; overflow: hidden; }
+    .demo { display: grid; grid-template-columns: minmax(0, 1fr) clamp(260px, 28vw, 420px); height: 100vh; }
+    .stage { display: flex; align-items: center; justify-content: center; padding: 2vh 2vw; min-width: 0; }
+    .stage canvas { max-width: 100%; max-height: 96vh; border-radius: 10px; box-shadow: 0 10px 40px #0008; }
+    .side { background: var(--panel); border-left: 1px solid var(--line); display: flex; flex-direction: column;
+            padding: 4vh 2vw; gap: 3vh; min-width: 0; }
+    .label { color: var(--dim); font-size: clamp(12px, 1.1vw, 16px); text-transform: uppercase; letter-spacing: .08em; }
+    .score { font-size: clamp(72px, 11vw, 180px); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; }
+    .score small { font-size: .3em; color: var(--dim); font-weight: 600; }
+    .last { font-size: clamp(20px, 2.2vw, 34px); min-height: 1.3em; }
+    .last b { color: var(--accent); font-size: 1.4em; }
+    .shots { display: flex; flex-wrap: wrap; gap: 8px; }
+    .shot { min-width: 2.2em; padding: 6px 10px; border-radius: 8px; background: #1e2433; text-align: center;
+            font-size: clamp(16px, 1.6vw, 24px); font-weight: 700; animation: pop .35s ease-out; }
+    .shot.hi { background: #14532d; }
+    @keyframes pop { from { transform: scale(.4); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+    .meta { margin-top: auto; color: var(--dim); font-size: clamp(11px, .95vw, 14px); line-height: 1.5; }
+    .dots { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+    .dots i { width: 8px; height: 8px; border-radius: 50%; background: #2a3142; }
+    .dots i.on { background: var(--accent); }
+    .empty { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: center; justify-content: center;
+             gap: 12px; color: var(--dim); text-align: center; padding: 24px; }
+    .empty code { color: var(--text); }
+    .paused { color: var(--outer); }
+    @media (max-width: 760px) {
+      html, body { overflow: auto; }
+      .demo { grid-template-columns: 1fr; height: auto; }
+      .side { border-left: 0; border-top: 1px solid var(--line); }
+    }
+  </style>
+</head>
+<body>
+  <div class="demo" id="demo">
+    <div class="stage"><canvas id="demo-canvas"></canvas></div>
+    <aside class="side">
+      <div>
+        <div class="label">Сумма очков</div>
+        <div class="score" id="demo-score">—</div>
+      </div>
+      <div>
+        <div class="label">Последний выстрел</div>
+        <div class="last" id="demo-last"></div>
+      </div>
+      <div>
+        <div class="label">Выстрелы</div>
+        <div class="shots" id="demo-shots"></div>
+      </div>
+      <div class="meta" id="demo-meta"></div>
+    </aside>
+  </div>
+  <script>
+    window.DEMO = {
+      interval: {{ interval|tojson }},
+      conf: {{ conf|tojson }},
+      rule: {{ rule|tojson }},
+      dir: {{ demo_dir|tojson }},
+    };
+  </script>
+  <script src="{{ url_for('static', filename='js/demo.js') }}"></script>
+</body>
+</html>
