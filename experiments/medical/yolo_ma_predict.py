@@ -11,7 +11,7 @@ import cv2
 from ultralytics import YOLO
 
 from make_yolo import TILE, tiles
-from ma_classic import nms, preprocess_paper
+from ma_classic import nms, preprocess_expert, preprocess_paper
 
 
 def main():
@@ -21,7 +21,8 @@ def main():
     ap.add_argument("--splits", nargs="+", default=["val", "test"])
     ap.add_argument("--conf", type=float, default=0.01)
     ap.add_argument("--out", default="preds_yolo_ma.json")
-    ap.add_argument("--input", choices=["rgb", "paper"], default="rgb")
+    ap.add_argument("--input", choices=["rgb", "paper", "expert"], default="rgb")
+    ap.add_argument("--imgsz", type=int, default=TILE, help="network input size for a tile (1280 = 2x upscale)")
     a = ap.parse_args()
     model = YOLO(a.weights)
     items = [i for i in json.load(open(Path(a.norm) / "index.json")) if i["split"] in a.splits]
@@ -30,12 +31,14 @@ def main():
         im = cv2.imread(it["img"])
         if a.input == "paper":
             im = preprocess_paper(im, cv2.imread(it["mask"], cv2.IMREAD_GRAYSCALE) > 0)
+        elif a.input == "expert":
+            im = preprocess_expert(im, cv2.imread(it["mask"], cv2.IMREAD_GRAYSCALE) > 0)
         h, w = im.shape[:2]
         crops, offs = [], []
         for x0, y0 in tiles(w, h):
             crops.append(im[y0:y0 + TILE, x0:x0 + TILE]); offs.append((x0, y0))
         t0 = time.perf_counter()
-        res = model.predict(crops, imgsz=TILE, conf=a.conf, verbose=False, batch=16)
+        res = model.predict(crops, imgsz=a.imgsz, conf=a.conf, verbose=False, batch=16 if a.imgsz <= TILE else 4)
         t_total += time.perf_counter() - t0
         dets = []
         for (x0, y0), r in zip(offs, res):

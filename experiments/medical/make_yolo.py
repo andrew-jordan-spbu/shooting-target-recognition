@@ -13,7 +13,7 @@ from pathlib import Path
 
 import cv2
 
-from ma_classic import preprocess_paper
+from ma_classic import preprocess_expert, preprocess_paper
 
 TILE, STRIDE = 640, 512
 MIN_BOX = 12.0
@@ -34,8 +34,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--norm", default="data/norm")
     ap.add_argument("--out", default="data/yolo_ma")
-    ap.add_argument("--input", choices=["rgb", "paper"], default="rgb",
-                    help="paper: preprocessed 3-channel input (ma_classic.preprocess_paper)")
+    ap.add_argument("--input", choices=["rgb", "paper", "expert"], default="rgb",
+                    help="paper: ma_classic.preprocess_paper; expert: ma_classic.preprocess_expert (green, polynomial residual, Cr)")
     a = ap.parse_args()
     random.seed(0)
     items = json.load(open(Path(a.norm) / "index.json"))
@@ -48,6 +48,8 @@ def main():
         mask = cv2.imread(it["mask"], cv2.IMREAD_GRAYSCALE)
         if a.input == "paper":
             im = preprocess_paper(im, mask > 0)
+        elif a.input == "expert":
+            im = preprocess_expert(im, mask > 0)
         h, w = im.shape[:2]
         for x0, y0 in tiles(w, h):
             if mask[y0:y0 + TILE, x0:x0 + TILE].mean() < 5:
