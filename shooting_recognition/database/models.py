@@ -3,14 +3,17 @@ from typing import Any, Dict, List, Optional
 from database.db import get_connection, release_connection
 
 
-def create_session(player_name: str, calibration_zones: Optional[dict] = None) -> int:
+def create_session(player_name: str, calibration_zones: Optional[dict] = None,
+                   settings: Optional[dict] = None) -> int:
     conn = get_connection()
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "INSERT INTO sessions (player_name, calibration_zones) "
-                "VALUES (%s, %s) RETURNING id",
-                (player_name, json.dumps(calibration_zones) if calibration_zones else None),
+                "INSERT INTO sessions (player_name, calibration_zones, settings) "
+                "VALUES (%s, %s, %s) RETURNING id",
+                (player_name,
+                 json.dumps(calibration_zones) if calibration_zones else None,
+                 json.dumps(settings) if settings else None),
             )
             session_id: int = cur.fetchone()[0]
         conn.commit()
@@ -73,7 +76,7 @@ def get_session(session_id: int) -> Optional[Dict[str, Any]]:
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT id, player_name, started_at, finished_at, calibration_zones "
+                "SELECT id, player_name, started_at, finished_at, calibration_zones, settings "
                 "FROM sessions WHERE id = %s",
                 (session_id,),
             )
@@ -86,6 +89,7 @@ def get_session(session_id: int) -> Optional[Dict[str, Any]]:
             "started_at": row[2].isoformat() if row[2] else None,
             "finished_at": row[3].isoformat() if row[3] else None,
             "calibration_zones": row[4],
+            "settings": row[5] or {},
         }
     finally:
         release_connection(conn)

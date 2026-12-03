@@ -1,15 +1,15 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="ru">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{% block title %}Shooting Recognition{% endblock %}</title>
+  <title>{% block title %}Распознавание стрельбы{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/main.css') }}">
 </head>
 <body>
   <nav class="navbar">
-    <a class="brand" href="/">🎯 Shooting Recognition</a>
-    <span id="status-badge" class="badge badge-idle">Idle</span>
+    <a class="brand" href="/">🎯 Подсчёт очков по мишени</a>
+    <span id="status-badge" class="badge badge-idle">Ожидание</span>
   </nav>
   <main class="container">
     {% block content %}{% endblock %}
@@ -19,7 +19,7 @@
       fetch('/status').then(r => r.json()).then(d => {
         const b = document.getElementById('status-badge');
         if (!b) return;
-        b.textContent = d.running ? 'Live' : 'Idle';
+        b.textContent = d.running ? 'Идёт сессия' : 'Ожидание';
         b.className = 'badge ' + (d.running ? 'badge-live' : 'badge-idle');
       }).catch(() => {});
     }

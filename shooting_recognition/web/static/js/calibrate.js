@@ -6,6 +6,7 @@ const statusEl  = document.getElementById('detect-status');
 const semiBanner = document.getElementById('semi-banner');
 const semiTitle  = document.getElementById('semi-title');
 const zoneDesc   = document.getElementById('zone-desc');
+const methodEl   = document.getElementById('calib-method');
 
 // ── State ─────────────────────────────────────────────────────────────────
 let zones    = [];
@@ -21,6 +22,17 @@ let targetCx  = null;
 let targetCy  = null;
 let previewR  = 0;   // live preview radius while hovering in semi mode
 
+// What produced the zones (sent back on confirm, shown in the report)
+let autoMeta = { method: null, template: null, detect_ms: null };
+let zonesEdited = false;
+let autoZones = [];   // copy of the detected zones, restored when leaving semi-auto
+
+const METHOD_LABELS = {
+  black_ellipse: 'эллипс чёрного яблока, шаблон ISSF',
+  rings:         'запасной метод: поиск колец',
+  semi_manual:   'полуавтоматическая разметка',
+};
+
 // ── Mode switching ────────────────────────────────────────────────────────
 
 function switchMode(val) {
@@ -35,7 +47,12 @@ function switchMode(val) {
     semiBanner.classList.add('hidden');
     zoneDesc.style.display = '';
     semiScore = 10;
+    zones = autoZones.map(z => ({ ...z }));
+    zonesEdited = false;
+    if (zones.length) { targetCx = zones[0].cx; targetCy = zones[0].cy; }
+    renderZoneList();
   }
+  showMethod();
   render();
 }
 
@@ -53,15 +70,15 @@ function resetSemiAuto() {
 function updateSemiStatus() {
   if (targetCx === null) {
     semiTitle.textContent =
-      'Step 1 — Click the TARGET CENTRE (bullseye dot)';
+      'Шаг 1 — щёлкните по ЦЕНТРУ мишени';
   } else if (semiScore === 10) {
     semiTitle.textContent =
-      'Step 2 — Move mouse to the Zone 10 boundary, then click';
+      'Шаг 2 — подведите курсор к границе зоны 10 и щёлкните';
   } else if (semiScore > 0) {
     semiTitle.textContent =
-      `Move mouse to Zone ${semiScore} boundary, then click`;
+      `Подведите курсор к границе зоны ${semiScore} и щёлкните`;
   } else {
-    semiTitle.textContent = '✓ All zones set — confirm or edit.';
+    semiTitle.textContent = '✓ Все зоны заданы — подтвердите или поправьте.';
   }
 }
 
@@ -100,6 +117,7 @@ function drawZoneRing(z, selected) {
 // Keep one decimal: the 10-ring is only ~10 px wide on a typical photo,
 // so rounding to whole pixels on every mouse move visibly drifts the zones.
 function round1(v) { return Math.round(v * 10) / 10; }
+function fmt1(v) { return String(round1(v)).replace('.', ','); }
 
 function scaleZone(z, ratio) {
   if (z.rx !== undefined && z.ry !== undefined) {
@@ -144,7 +162,7 @@ function loadImage(src) {
 // ── Initialise ────────────────────────────────────────────────────────────
 
 async function init() {
-  statusEl.textContent = 'Collecting calibration frames…';
+  statusEl.textContent = 'Сбор кадров для калибровки…';
 
   // Wait for first frame
   let attempts = 0;
@@ -156,13 +174,13 @@ async function init() {
     const statusData = await statusResp.json().catch(() => ({}));
 
     if (statusData.error) {
-      statusEl.textContent = '✗ Pipeline error: ' + statusData.error;
+      statusEl.textContent = '✗ Ошибка обработки: ' + statusData.error;
       statusEl.style.color = '#ef4444';
       return;
     }
     if (!statusData.running && attempts > 2) {
       statusEl.textContent =
-        '✗ Pipeline stopped. Check camera/stream settings and restart.';
+        '✗ Обработка остановлена. Проверьте источник и начните заново.';
       statusEl.style.color = '#ef4444';
       return;
     }
@@ -181,21 +199,25 @@ async function init() {
   if (mode === 'semi') {
     // In semi-auto the centre comes from the user's first click (zone 10).
     // No auto-detection needed — skip the polling loop.
-    statusEl.textContent = 'Ready. Click inside Zone 10 (bullseye) to begin.';
+    statusEl.textContent = 'Готово. Щёлкните по центру мишени, чтобы начать.';
   } else {
     // Auto mode: poll for detected zones
-    statusEl.textContent = 'Running auto-detection…';
+    statusEl.textContent = 'Идёт автоматическая калибровка…';
     let zonesFound = false;
     for (let i = 0; i < 30; i++) {
       const resp = await fetch('/calibrate/zones');
       const data = await resp.json().catch(() => ({}));
       if (data && data.zones && data.zones.length) {
         zones = data.zones;
+        autoZones = data.zones.map(z => ({ ...z }));
         targetCx = data.zones[0].cx;
         targetCy = data.zones[0].cy;
+        autoMeta = { method: data.method || null, template: data.template || null,
+                     detect_ms: data.detect_ms ?? null };
         statusEl.textContent = data.auto_detected
-          ? '✓ Target auto-detected. Confirm or edit zones below.'
-          : '⚠ Auto-detect failed — fallback zones. Try semi-auto mode.';
+          ? '✓ Мишень найдена автоматически. Подтвердите или поправьте зоны.'
+          : '⚠ Мишень не найдена — зоны по умолчанию. Попробуйте полуавтоматический режим.';
+        showMethod();
         zonesFound = true;
         break;
       }
@@ -203,7 +225,7 @@ async function init() {
     }
     if (!zonesFound) {
       statusEl.textContent =
-        '⚠ Auto-detection timed out. Edit zones manually or switch to semi-auto.';
+        '⚠ Калибровка не завершилась. Поправьте зоны вручную или перейдите в полуавтоматический режим.';
     }
   }
 
@@ -280,21 +302,37 @@ function renderZoneList() {
   zonesList.innerHTML = sorted.map((z, i) => {
     const origIdx = zones.indexOf(z);
     const sizeLabel = z.rx !== undefined
-      ? `${z.rx}×${z.ry}px`
-      : `r=${z.radius}px`;
+      ? `${fmt1(z.rx)}×${fmt1(z.ry)} пкс`
+      : `r = ${fmt1(z.radius)} пкс`;
     return `<div class="zone-row">
-      <span>Zone ${11 - z.score} &nbsp;
+      <span>Кольцо ${i + 1} &nbsp;
         <small style="color:#4b5563">${sizeLabel}</small></span>
       <input type="number" min="0" max="10" value="${z.score}"
         ${editMode ? '' : 'disabled'}
         onchange="updateZoneScore(${origIdx}, this.value)">
-      <span>pts</span>
+      <span>очк.</span>
     </div>`;
   }).join('');
 }
 
 function updateZoneScore(idx, val) {
   zones[idx].score = parseInt(val) || 0;
+  markEdited();
+}
+
+function markEdited() {
+  if (!zonesEdited) { zonesEdited = true; showMethod(); }
+}
+
+function showMethod() {
+  if (!methodEl) return;
+  const method = mode === 'semi' ? 'semi_manual' : autoMeta.method;
+  if (!method) { methodEl.textContent = ''; return; }
+  let text = 'Метод: ' + (METHOD_LABELS[method] || method);
+  if (mode !== 'semi' && autoMeta.detect_ms != null) text += `, ${Math.round(autoMeta.detect_ms)} мс`;
+  if (zonesEdited && mode !== 'semi') text += ' · зоны поправлены вручную';
+  methodEl.textContent = text;
+  methodEl.classList.toggle('method-fallback', method === 'rings');
 }
 
 // ── Edit / confirm ────────────────────────────────────────────────────────
@@ -307,7 +345,15 @@ function enableEdit() {
 }
 
 async function confirmZones() {
-  const payload = { zones, auto_detected: true };
+  const semi = mode === 'semi';
+  const payload = {
+    zones,
+    auto_detected: !semi,
+    method: semi ? 'semi_manual' : autoMeta.method,
+    template: semi ? null : autoMeta.template,
+    detect_ms: semi ? null : autoMeta.detect_ms,
+    edited: semi || zonesEdited,
+  };
   const resp = await fetch('/calibrate/zones', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -410,6 +456,7 @@ canvas.addEventListener('mousemove', e => {
     // Keep targetCx/Cy in sync
     if (zones.length) { targetCx = zones[0].cx; targetCy = zones[0].cy; }
   }
+  markEdited();
   renderZoneList();
   render();
 });
@@ -424,6 +471,7 @@ canvas.addEventListener('dblclick', e => {
   targetCy = Math.round(y);
   if (zones.length) {
     zones = zones.map(z => ({ ...z, cx: targetCx, cy: targetCy }));
+    if (mode !== 'semi') markEdited();
   }
   renderZoneList();
   render();

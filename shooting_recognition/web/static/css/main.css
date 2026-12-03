@@ -229,3 +229,27 @@ body {
   .session-layout, .calib-layout { grid-template-columns: 1fr; }
   .card { margin: 20px auto; padding: 22px; }
 }
+
+/* ── Recognition settings (start page) ──────────────────────────────────── */
+.settings-block {
+  margin-top: 18px;
+  border: 1px solid #2a2d3a;
+  border-radius: 8px;
+  padding: 10px 14px;
+}
+.settings-block summary { cursor: pointer; color: #9ca3af; font-size: 0.9rem; }
+.settings-block[open] summary { margin-bottom: 14px; }
+.settings-block input[type=range] { width: 100%; }
+.settings-static { font-size: 0.95rem; }
+.settings-help { font-size: 0.78rem; color: #6b7280; margin-top: 4px; }
+.warn { color: #f59e0b; }
+
+/* ── Settings summary (session / result) ────────────────────────────────── */
+.settings-summary { list-style: none; margin: 0 0 16px; font-size: 0.85rem; color: #e0e0e0; }
+.settings-summary li { padding: 2px 0; }
+.settings-summary span { color: #9ca3af; }
+.settings-summary.compact { font-size: 0.78rem; margin-bottom: 12px; }
+
+/* ── Calibration method line ────────────────────────────────────────────── */
+.calib-method { font-size: 0.82rem; color: #93c5fd; margin: -4px 0 10px; min-height: 1em; }
+.calib-method.method-fallback { color: #f59e0b; }
