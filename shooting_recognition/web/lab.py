@@ -1,0 +1,197 @@
+"""
+"Проверка фото" (/lab): test and compare detection models on still photos.
+
+No session and no database: each uploaded photo is calibrated, run through
+the selected model(s) at a low confidence (LAB_MIN_CONF) and returned as JSON.
+The page filters by threshold on the client, so moving the slider does not
+re-run inference. Optional YOLO label files (same stem, .txt) give ground truth.
+"""
+import base64
+import logging
+import math
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+import cv2
+import numpy as np
+from flask import Blueprint, jsonify, render_template, request
+
+from calibration.auto_detect import detect_target, get_score_from_zones, get_score_touch_rule
+from config.settings import MODEL_CONFIDENCE, MODEL_PATH, SCORING_RULE
+from recognition.model import TargetModel, model_label
+from reporting.labels import CALIBRATION_METHOD_LABELS
+
+log = logging.getLogger(__name__)
+
+lab_bp = Blueprint("lab", __name__)
+
+WEIGHTS_DIR = Path(MODEL_PATH).parent
+LAB_MIN_CONF = 0.05
+MAX_PHOTOS = 20
+PREVIEW_MAX_SIDE = 1280
+IMAGE_EXT = {".jpg", ".jpeg", ".png"}
+# Ground-truth boxes larger than this share of the image side are targets or
+# bulls (classes "Target", "black_contour" in KNSA/BAT), not holes.
+GT_MAX_HOLE_SIDE = 0.08
+
+# key → weights file; the first one is the model used in sessions.
+MODELS = {
+    "yolov8m": Path(MODEL_PATH),
+    "rtdetr-l": WEIGHTS_DIR / "rtdetr_best.pt",
+}
+
+
+def available_models() -> List[Dict[str, Any]]:
+    out = []
+    for key, path in MODELS.items():
+        if path.exists():
+            out.append({"key": key, "label": model_label(path), "file": path.name})
+    return out
+
+
+def _parse_labels(text: str, w: int, h: int) -> List[List[float]]:
+    """YOLO label lines → hole boxes [x1, y1, x2, y2] in pixels."""
+    boxes = []
+    for line in text.splitlines():
+        parts = line.split()
+        if len(parts) < 5:
+            continue
+        try:
+            xc, yc, bw, bh = map(float, parts[1:5])
+        except ValueError:
+            continue
+        if max(bw, bh) > GT_MAX_HOLE_SIDE:
+            continue
+        boxes.append([(xc - bw / 2) * w, (yc - bh / 2) * h, (xc + bw / 2) * w, (yc + bh / 2) * h])
+    return boxes
+
+
+def _preview(frame: np.ndarray) -> Dict[str, Any]:
+    h, w = frame.shape[:2]
+    scale = min(1.0, PREVIEW_MAX_SIDE / max(h, w))
+    img = cv2.resize(frame, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA) \
+        if scale < 1.0 else frame
+    ok, buf = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 85])
+    return {"src": "data:image/jpeg;base64," + base64.b64encode(buf).decode(), "scale": scale}
+
+
+def _score_holes(holes: List[Dict[str, Any]], zones: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    out = []
+    for hole in holes:
+        x1, y1, x2, y2 = hole["box"]
+        cx, cy = hole["center"]
+        r = 0.25 * ((x2 - x1) + (y2 - y1))
+        out.append({
+            "box": [x1, y1, x2, y2],
+            "conf": hole["confidence"],
+            "touch": get_score_touch_rule(cx, cy, r, zones) if zones else 0,
+            "center": get_score_from_zones(cx, cy, zones) if zones else 0,
+        })
+    return out
+
+
+def analyze_photo(frame: np.ndarray, model_keys: List[str],
+                  labels_text: Optional[str] = None) -> Dict[str, Any]:
+    h, w = frame.shape[:2]
+    t0 = time.perf_counter()
+    calib = detect_target(frame) or {}
+    calib_ms = (time.perf_counter() - t0) * 1000
+    zones = calib.get("zones", [])
+    method = calib.get("method", "")
+
+    models = {}
+    for key in model_keys:
+        model = TargetModel(MODELS[key], conf=LAB_MIN_CONF)
+        if model.mock:
+            continue
+        t0 = time.perf_counter()
+        holes = model.detect(frame)
+        ms = (time.perf_counter() - t0) * 1000
+        models[key] = {"label": model_label(MODELS[key]), "ms": round(ms, 1),
+                       "holes": _score_holes(holes, zones)}
+
+    return {
+        "width": w,
+        "height": h,
+        "preview": _preview(frame),
+        "calibration": {
+            "method": method,
+            "method_label": CALIBRATION_METHOD_LABELS.get(method, method or "не найдена"),
+            "ms": round(calib_ms, 1),
+            "zones": zones,
+        },
+        "models": models,
+        "gt": _parse_labels(labels_text, w, h) if labels_text is not None else None,
+    }
+
+
+@lab_bp.route("/lab")
+def lab_view():
+    return render_template(
+        "lab.html",
+        models=available_models(),
+        default_conf=MODEL_CONFIDENCE,
+        default_rule=SCORING_RULE,
+    )
+
+
+@lab_bp.route("/lab/analyze", methods=["POST"])
+def lab_analyze():
+    keys = [k for k in request.form.get("models", "yolov8m").split(",") if k in MODELS]
+    if not keys:
+        return jsonify({"error": "Не выбрана модель"}), 400
+
+    files = request.files.getlist("files")
+    labels = {}
+    photos = []
+    for f in files:
+        name = Path(f.filename or "")
+        ext = name.suffix.lower()
+        if ext == ".txt":
+            labels[name.stem] = f.read().decode("utf-8", errors="replace")
+        elif ext in IMAGE_EXT:
+            photos.append((name, f.read()))
+    if not photos:
+        return jsonify({"error": "Нет фото (jpg или png)"}), 400
+    if len(photos) > MAX_PHOTOS:
+        return jsonify({"error": f"Не больше {MAX_PHOTOS} фото за раз"}), 400
+
+    results = []
+    for name, data in photos:
+        frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+        if frame is None:
+            results.append({"name": name.name, "error": "Не удалось прочитать изображение"})
+            continue
+        try:
+            res = analyze_photo(frame, keys, labels.get(name.stem))
+        except Exception:
+            log.exception("lab analysis failed for %s", name.name)
+            results.append({"name": name.name, "error": "Ошибка обработки, см. журнал приложения"})
+            continue
+        res["name"] = name.name
+        results.append(res)
+    # jsonify sorts dict keys, so the model order (session model first) is sent separately
+    return jsonify({"photos": results, "order": keys, "min_conf": LAB_MIN_CONF})
+
+
+def match_holes(a: List[Dict[str, Any]], b: List[List[float]]) -> List[Optional[int]]:
+    """Greedy one-to-one match of detections a (sorted by conf) to boxes b by centre distance.
+
+    Mirrors the matching in web/static/js/lab.js; kept here for tests.
+    """
+    used, res = set(), []
+    for det in a:
+        x1, y1, x2, y2 = det["box"]
+        cx, cy, ra = (x1 + x2) / 2, (y1 + y2) / 2, max(x2 - x1, y2 - y1) / 2
+        best, bd = None, math.inf
+        for j, (u1, v1, u2, v2) in enumerate(b):
+            if j in used:
+                continue
+            d = math.hypot(cx - (u1 + u2) / 2, cy - (v1 + v2) / 2)
+            if d <= max(ra, max(u2 - u1, v2 - v1) / 2, 3.0) and d < bd:
+                best, bd = j, d
+        if best is not None:
+            used.add(best)
+        res.append(best)
+    return res

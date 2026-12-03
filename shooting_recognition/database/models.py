@@ -1,6 +1,29 @@
 import json
+from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any, Dict, List, Optional
+
+from config.settings import TIMEZONE
 from database.db import get_connection, release_connection
+
+
+def _local_tz() -> tzinfo:
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo(TIMEZONE)
+    except Exception:  # no tz database in the image → Moscow has no DST, UTC+3
+        return timezone(timedelta(hours=3), "MSK")
+
+
+_TZ = _local_tz()
+
+
+def _iso_local(dt: Optional[datetime]) -> Optional[str]:
+    """timestamptz from the DB → ISO string in the display time zone."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(_TZ).isoformat()
 
 
 def create_session(player_name: str, calibration_zones: Optional[dict] = None,
@@ -86,8 +109,8 @@ def get_session(session_id: int) -> Optional[Dict[str, Any]]:
         return {
             "id": row[0],
             "player_name": row[1],
-            "started_at": row[2].isoformat() if row[2] else None,
-            "finished_at": row[3].isoformat() if row[3] else None,
+            "started_at": _iso_local(row[2]),
+            "finished_at": _iso_local(row[3]),
             "calibration_zones": row[4],
             "settings": row[5] or {},
         }
@@ -112,7 +135,7 @@ def get_session_shots(session_id: int) -> List[Dict[str, Any]]:
                 "score": r[2],
                 "confidence": r[3],
                 "bbox": r[4],
-                "timestamp": r[5].isoformat() if r[5] else None,
+                "timestamp": _iso_local(r[5]),
                 "frame_path": r[6],
             }
             for r in rows
