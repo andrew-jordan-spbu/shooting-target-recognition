@@ -1,4 +1,5 @@
 import json
+import logging
 import threading
 import time
 from pathlib import Path
@@ -11,14 +12,16 @@ from flask import (
 )
 from werkzeug.utils import secure_filename
 
-from calibration.auto_detect import detect_target, save_zones
+from calibration.auto_detect import (
+    detect_target, find_zone_at_click, snap_to_ring_boundary,
+)
 from calibration.zone_store import ZoneStore
 from capture.camera import CameraSource
 from capture.file_source import FileSource
 from capture.ip_stream import IPStreamSource
 from config.settings import (
     ALLOWED_IMAGE_EXT, ALLOWED_VIDEO_EXT,
-    CALIBRATION_FRAMES, OUTPUT_FOLDER, UPLOAD_FOLDER,
+    CALIBRATION_FRAMES, OUTPUT_FOLDER, RTSP_URL, UPLOAD_FOLDER,
 )
 from database.models import (
     add_shot, create_session, finish_session,
@@ -29,6 +32,8 @@ from recognition.model import TargetModel
 from recognition.scorer import ShotScorer
 from reporting.csv_report import export_csv
 from reporting.pdf_report import export_pdf
+
+log = logging.getLogger(__name__)
 
 bp = Blueprint("main", __name__)
 
@@ -46,6 +51,7 @@ _state: dict = {
     "latest_frame": None,
     "calibration_frame": None,
     "calibration_zones": None,
+    "error": None,
 }
 _lock = threading.Lock()
 
@@ -61,7 +67,7 @@ def _allowed_file(filename: str) -> bool:
 
 @bp.route("/")
 def index():
-    return render_template("index.html")
+    return render_template("index.html", default_rtsp_url=RTSP_URL)
 
 
 @bp.route("/start", methods=["POST"])
@@ -77,7 +83,10 @@ def start():
     if source_type == "usb":
         source = ("usb", int(request.form.get("camera_index", 0)))
     elif source_type == "ip":
-        source = ("ip", request.form.get("rtsp_url", ""))
+        rtsp_url = (request.form.get("rtsp_url") or "").strip()
+        if not rtsp_url:
+            return jsonify({"error": "RTSP URL is required"}), 400
+        source = ("ip", rtsp_url)
     elif source_type == "file":
         f = request.files.get("video_file")
         if not f or not _allowed_file(f.filename):
@@ -103,6 +112,7 @@ def start():
             "latest_frame": None,
             "calibration_frame": None,
             "calibration_zones": None,
+            "error": None,
         })
 
     t = threading.Thread(target=_run_pipeline, args=(source,), daemon=True)
@@ -134,6 +144,55 @@ def get_calibration_zones():
     with _lock:
         zones = _state.get("calibration_zones")
     return jsonify(zones or {})
+
+
+@bp.route("/calibrate/detect_boundary", methods=["POST"])
+def detect_boundary():
+    """
+    Semi-auto calibration helper.  Two modes:
+
+    • First click (zone 10, no centre known):
+      POST {click_x, click_y}
+      → connected-component on Canny-edge barriers finds the closed
+        ring region at the click, fits minEnclosingCircle.
+      → returns {cx, cy, radius}  (centre comes from the zone itself)
+
+    • Subsequent clicks (zones 9-1, centre already known):
+      POST {cx, cy, click_x, click_y}
+      → snaps the click-to-centre distance to the nearest ring-edge
+        peak in the Canny distance histogram.
+      → returns {cx, cy, radius}  (cx/cy unchanged, radius snapped)
+
+    All zones share the same cx/cy so they are truly concentric.
+    """
+    data = request.get_json(force=True)
+    try:
+        click_x = int(data["click_x"])
+        click_y = int(data["click_y"])
+    except (KeyError, ValueError, TypeError):
+        return jsonify({"error": "Invalid parameters"}), 400
+
+    with _lock:
+        frame = _state.get("calibration_frame")
+    if frame is None:
+        return jsonify({"error": "No frame available"}), 400
+
+    # Centre provided → use snap approach (zones 9-1)
+    if "cx" in data and "cy" in data:
+        try:
+            cx, cy = int(data["cx"]), int(data["cy"])
+        except (ValueError, TypeError):
+            cx, cy = None, None
+
+        if cx is not None:
+            import math as _math
+            r_click = int(_math.hypot(click_x - cx, click_y - cy))
+            radius = snap_to_ring_boundary(frame, cx, cy, r_click)
+            return jsonify({"cx": cx, "cy": cy, "radius": radius})
+
+    # No centre → connected-component approach (zone 10)
+    cx, cy, radius = find_zone_at_click(frame, click_x, click_y)
+    return jsonify({"cx": cx, "cy": cy, "radius": radius})
 
 
 @bp.route("/calibrate/zones", methods=["POST"])
@@ -194,14 +253,17 @@ def video_stream():
             with _lock:
                 frame = _state.get("latest_frame")
             if frame is not None:
-                _, buf = cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70])
+                _, buf = cv2.imencode(
+                    ".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 70]
+                )
                 yield (
                     b"--frame\r\nContent-Type: image/jpeg\r\n\r\n"
-                    + buf.tobytes()
-                    + b"\r\n"
+                    + buf.tobytes() + b"\r\n"
                 )
             time.sleep(0.04)  # ~25 fps cap
-    return Response(generate(), mimetype="multipart/x-mixed-replace; boundary=frame")
+    return Response(
+        generate(), mimetype="multipart/x-mixed-replace; boundary=frame"
+    )
 
 
 @bp.route("/events")
@@ -231,6 +293,7 @@ def status():
             "session_id": _state["session_id"],
             "shot_count": _state["shot_count"],
             "total_score": _state["total_score"],
+            "error": _state.get("error"),
         })
 
 
@@ -253,7 +316,8 @@ def result_view(session_id: int):
     session = get_session(session_id)
     shots = get_session_shots(session_id)
     total = sum(s["score"] for s in shots)
-    safe_name = (session["player_name"] if session else "player").replace(" ", "_")
+    raw_name = session["player_name"] if session else "player"
+    safe_name = raw_name.replace(" ", "_")
     return render_template(
         "result.html",
         session_id=session_id,
@@ -283,6 +347,11 @@ def _run_pipeline(source_tuple: tuple) -> None:
     motion = MotionDetector()
     zone_store = ZoneStore()
     frame_count = 0
+    is_static = (
+        src_type == "file"
+        and Path(src_val).suffix.lower() in ALLOWED_IMAGE_EXT
+    )
+    static_detected = False
 
     try:
         if src_type == "usb":
@@ -306,12 +375,23 @@ def _run_pipeline(source_tuple: tuple) -> None:
                         _state["calibration_frame"] = frame.copy()
                         _state["latest_frame"] = frame.copy()
 
-                    if frame_count == CALIBRATION_FRAMES:
-                        zones_data = detect_target(frame)
+                    # For static images run detection on the first frame;
+                    # for video wait until CALIBRATION_FRAMES are collected.
+                    run_detect = (is_static and frame_count == 1) or (
+                        not is_static and frame_count == CALIBRATION_FRAMES
+                    )
+                    if run_detect:
+                        try:
+                            zones_data = detect_target(frame)
+                        except Exception:
+                            log.exception("detect_target failed")
+                            zones_data = None
                         if zones_data:
                             zone_store.set(zones_data)
                             with _lock:
                                 _state["calibration_zones"] = zones_data
+                            n_z = len(zones_data.get("zones", []))
+                            log.info("Calibration zones set: %d zones", n_z)
                     continue
 
                 # ── Wait until user confirms calibration ─────────────────
@@ -323,8 +403,12 @@ def _run_pipeline(source_tuple: tuple) -> None:
                     time.sleep(0.05)
                     continue
 
-                # Sync zone store with whatever the user confirmed
-                if calib_zones and not zone_store.is_ready():
+                # Always sync zone store from the confirmed zones.
+                # The old guard `not zone_store.is_ready()` was wrong:
+                # auto-detection fills zone_store during calibration frames,
+                # so is_ready() returns True and user-confirmed edits
+                # (semi-auto or manual) were silently ignored.
+                if calib_zones:
                     zone_store.set(calib_zones)
                     scorer._zone_store = zone_store
 
@@ -333,11 +417,18 @@ def _run_pipeline(source_tuple: tuple) -> None:
                 with _lock:
                     _state["latest_frame"] = display
 
-                if not motion.has_changed(frame):
+                # Static image: run inference once, then idle
+                if is_static and static_detected:
+                    time.sleep(0.1)
+                    continue
+
+                if not is_static and not motion.has_changed(frame):
                     continue
 
                 holes = model.detect(frame)
                 new_holes = scorer.find_new_holes(holes)
+                if is_static:
+                    static_detected = True
 
                 for hole in new_holes:
                     with _lock:
@@ -372,6 +463,9 @@ def _run_pipeline(source_tuple: tuple) -> None:
                             "score": hole["score"],
                             "total": total,
                         })
+    except Exception as exc:
+        with _lock:
+            _state["error"] = str(exc)
     finally:
         with _lock:
             _state["running"] = False
@@ -380,14 +474,18 @@ def _run_pipeline(source_tuple: tuple) -> None:
 def _draw_zones(frame: np.ndarray, zones: list) -> np.ndarray:
     for zone in zones:
         color = (0, 220, 80) if zone["score"] >= 7 else (0, 165, 255)
-        cv2.circle(frame, (zone["cx"], zone["cy"]), zone["radius"], color, 1)
-        label_x = zone["cx"] - zone["radius"] + 4
-        label_y = zone["cy"] - zone["radius"] + 14
-        cv2.putText(
-            frame, str(zone["score"]),
-            (label_x, label_y),
-            cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1, cv2.LINE_AA,
-        )
+        cx, cy = zone["cx"], zone["cy"]
+        if "rx" in zone and "ry" in zone:
+            rx, ry = zone["rx"], zone["ry"]
+            cv2.ellipse(frame, (cx, cy), (rx, ry),
+                        zone.get("angle", 0.0), 0, 360, color, 1)
+            label_x, label_y = cx - rx + 4, cy - ry + 14
+        else:
+            r = zone["radius"]
+            cv2.circle(frame, (cx, cy), r, color, 1)
+            label_x, label_y = cx - r + 4, cy - r + 14
+        cv2.putText(frame, str(zone["score"]), (label_x, label_y),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.4, color, 1, cv2.LINE_AA)
     return frame
 
 
@@ -403,7 +501,9 @@ def _save_shot_frame(
     path written. Saved layout:
         outputs/detection_frames/session_{id}/shot_{N:03d}_score{S}_conf{C}.jpg
     """
-    out_dir = OUTPUT_FOLDER.parent / "detection_frames" / f"session_{session_id}"
+    out_dir = (
+        OUTPUT_FOLDER.parent / "detection_frames" / f"session_{session_id}"
+    )
     out_dir.mkdir(parents=True, exist_ok=True)
 
     annotated = _draw_zones(frame.copy(), zones)
@@ -414,7 +514,7 @@ def _save_shot_frame(
     cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 255, 255), 2)
     cv2.circle(annotated, (int(cx), int(cy)), 5, (0, 0, 255), -1)
     cv2.putText(
-        annotated, f"#{shot_num} score={score} conf={conf:.2f}",
+        annotated, f"#{shot_num} s={score} c={conf:.2f}",
         (x1, max(y1 - 8, 14)),
         cv2.FONT_HERSHEY_SIMPLEX, 0.55, (0, 255, 255), 2, cv2.LINE_AA,
     )
