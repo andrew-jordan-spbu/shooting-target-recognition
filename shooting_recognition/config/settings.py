@@ -37,6 +37,9 @@ MODEL_CONFIDENCE = float(os.getenv("MODEL_CONFIDENCE", 0.50))
 # "center": score by the hole centre only.
 SCORING_RULE = os.getenv("SCORING_RULE", "touch").lower()
 
+# Times in reports and on pages are shown in this zone (DB stores timestamptz).
+TIMEZONE = os.getenv("TIMEZONE", "Europe/Moscow")
+
 # Classes that carry a score directly from the model.
 # If the model was trained with 10 zone classes (1–10), list them here.
 # If the model only detects holes (e.g. "bulletholes"), leave this empty —

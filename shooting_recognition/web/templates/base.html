@@ -9,7 +9,11 @@
 <body>
   <nav class="navbar">
     <a class="brand" href="/">🎯 Подсчёт очков по мишени</a>
-    <span id="status-badge" class="badge badge-idle">Ожидание</span>
+    <div class="nav-links">
+      <a href="/">Новая сессия</a>
+      <a href="/lab">Проверка фото</a>
+      <span id="status-badge" class="badge badge-idle">Ожидание</span>
+    </div>
   </nav>
   <main class="container">
     {% block content %}{% endblock %}

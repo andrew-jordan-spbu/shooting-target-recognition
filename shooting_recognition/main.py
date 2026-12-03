@@ -5,6 +5,7 @@ import logging
 from flask import Flask
 from config.settings import DEBUG, PORT, SECRET_KEY
 from database.db import init_db
+from web.lab import lab_bp
 from web.routes import bp
 
 
@@ -16,6 +17,7 @@ def create_app() -> Flask:
     )
     app.secret_key = SECRET_KEY
     app.register_blueprint(bp)
+    app.register_blueprint(lab_bp)
     return app
 
 
