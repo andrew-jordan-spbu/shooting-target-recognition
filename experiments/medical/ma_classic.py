@@ -71,6 +71,36 @@ def preprocess_paper(im, mask):
     return out
 
 
+RING = (6, 15)            # px: annulus used to fit the polynomial background
+
+
+def ring_poly_kernel(r_in=RING[0], r_out=RING[1]):
+    """Linear kernel: value of the quadratic fitted on the ring, evaluated at the centre.
+    A smooth (up to quadratic) background gives residual 0 — "grey everywhere, spike on the MA"."""
+    yy, xx = np.mgrid[-r_out:r_out + 1, -r_out:r_out + 1].astype(np.float64)
+    d = np.hypot(xx, yy)
+    m = (d >= r_in) & (d <= r_out)
+    A = np.stack([np.ones(m.sum()), xx[m], yy[m], xx[m] ** 2, xx[m] * yy[m], yy[m] ** 2], 1)
+    w = np.linalg.pinv(A)[0]              # row giving the constant term = fit at (0, 0)
+    k = np.zeros_like(xx)
+    k[m] = w
+    return k.astype(np.float32)
+
+
+def preprocess_expert(im, mask):
+    """3-channel input after the CV expert's advice: [green, polynomial residual of the inverted green
+    (smooth background → grey 64, dark blob → spike), Cr of YCrCb]."""
+    g = im[:, :, 1].astype(np.float32)
+    g[~mask] = float(np.median(g[mask]))
+    inv = 255.0 - g
+    res = inv - cv2.filter2D(inv, -1, ring_poly_kernel(), borderType=cv2.BORDER_REFLECT)
+    res8 = np.clip(64 + 6 * res, 0, 255).astype(np.uint8)          # fixed gain: same scale on every photo
+    cr = cv2.cvtColor(im, cv2.COLOR_BGR2YCrCb)[:, :, 1]
+    out = cv2.merge([np.clip(g, 0, 255).astype(np.uint8), res8, cr])
+    out[~mask] = 0
+    return out
+
+
 # ── 1. circular Hough baseline ──────────────────────────────────────────
 
 def cht_map(im, mask):
