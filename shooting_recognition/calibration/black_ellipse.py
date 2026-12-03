@@ -32,6 +32,8 @@ TEMPLATES = {
 DEFAULT_TEMPLATE = "issf_air_pistol"
 
 _MIN_SHAPE = 0.85  # IoU(contour, fitted ellipse) * solidity required to trust the bull
+_MIN_AREA = 0.004  # bull area as a fraction of the frame
+_MIN_AXIS_RATIO = 0.3  # minor/major axis: lower = steeper viewing angle
 _SUPPORT_RHO = np.linspace(1.08, 2.7, 41)
 _SUPPORT_ANGLES = np.linspace(0, 2 * math.pi, 96, endpoint=False)
 
@@ -91,6 +93,27 @@ def _concentric_support(edges: np.ndarray, ell: Ellipse) -> float:
     return float(np.mean(sorted(vals)[-8:]))
 
 
+def _candidate(c: np.ndarray, h: int, w: int) -> Optional[dict]:
+    """Shape score of one dark external contour as a bull candidate, or None."""
+    area = cv2.contourArea(c)  # external contour: white rings/holes inside are filled
+    if area < _MIN_AREA * h * w or len(c) < 20:
+        return None
+    x, y, bw, bh = cv2.boundingRect(c)
+    if x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1:
+        return None  # touches the frame border: background, table, shadow
+    solidity = area / max(cv2.contourArea(cv2.convexHull(c)), 1)
+    ell = _robust_fit(c)
+    d1, d2 = ell[1]
+    if min(d1, d2) < 5 or min(d1, d2) / max(d1, d2) < _MIN_AXIS_RATIO:
+        return None
+    mask_e = np.zeros((h, w), np.uint8)
+    cv2.ellipse(mask_e, ell, 255, -1)
+    mask_c = np.zeros((h, w), np.uint8)
+    cv2.drawContours(mask_c, [c], -1, 255, -1)
+    iou = np.count_nonzero(mask_e & mask_c) / max(np.count_nonzero(mask_e | mask_c), 1)
+    return {"ell": ell, "shape": iou * solidity, "area": area}
+
+
 def find_black_ellipse(frame: np.ndarray) -> Optional[Tuple[Ellipse, float]]:
     """Return (ellipse, shape_quality) of the bull in frame coordinates, or None."""
     h, w = frame.shape[:2]
@@ -99,35 +122,27 @@ def find_black_ellipse(frame: np.ndarray) -> Optional[Tuple[Ellipse, float]]:
     k = max(3, int(0.012 * min(h, w)) | 1)
     dark = cv2.morphologyEx(dark, cv2.MORPH_CLOSE,
                             cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    dark = cv2.morphologyEx(dark, cv2.MORPH_OPEN,
-                            cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5)))
     edges = cv2.Canny(cv2.GaussianBlur(flat, (3, 3), 0), 40, 120)
-    contours, _ = cv2.findContours(dark, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    # Two masks: a light opening keeps the bull outline intact; a strong opening (kernel wider
+    # than ring lines and digits) cuts the bull loose when lines/holes bridge it to the rings,
+    # the logo or a dark background (e.g. a wooden floor).
+    k2 = max(7, int(0.025 * min(h, w)) | 1)
+    masks = [cv2.morphologyEx(dark, cv2.MORPH_OPEN,
+                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (ko, ko)))
+             for ko in (5, k2)]
 
     cands = []
-    for c in contours:
-        area = cv2.contourArea(c)  # external contour: white rings/holes inside are filled
-        if area < 0.004 * h * w or len(c) < 20:
-            continue
-        x, y, bw, bh = cv2.boundingRect(c)
-        if x <= 1 or y <= 1 or x + bw >= w - 1 or y + bh >= h - 1:
-            continue  # touches the frame border: background, table, shadow
-        solidity = area / max(cv2.contourArea(cv2.convexHull(c)), 1)
-        ell = _robust_fit(c)
-        d1, d2 = ell[1]
-        if min(d1, d2) < 5 or min(d1, d2) / max(d1, d2) < 0.3:
-            continue
-        mask_e = np.zeros((h, w), np.uint8)
-        cv2.ellipse(mask_e, ell, 255, -1)
-        mask_c = np.zeros((h, w), np.uint8)
-        cv2.drawContours(mask_c, [c], -1, 255, -1)
-        iou = np.count_nonzero(mask_e & mask_c) / max(np.count_nonzero(mask_e | mask_c), 1)
-        cands.append({"ell": ell, "shape": iou * solidity, "area": area})
+    for mask in masks:
+        contours, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+        for c in contours:
+            cand = _candidate(c, h, w)
+            if cand is not None:
+                cands.append(cand)
     if not cands:
         return None
 
     cands.sort(key=lambda d: -d["shape"] * math.sqrt(d["area"]))
-    top = cands[:6]
+    top = cands[:10]  # both masks may contribute a copy of the same bull
     for d in top:
         d["score"] = d["shape"] * math.sqrt(d["area"]) * (0.05 + _concentric_support(edges, d["ell"]))
     best = max(top, key=lambda d: d["score"])

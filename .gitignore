@@ -93,3 +93,9 @@ pip_*check*.txt
 
 # окружение для экспериментов (experiments/)
 .venv-exp/
+
+# результаты экспериментов (логи, предсказания, картинки) — локально
+experiments/**/*.log
+experiments/**/preds_*.json
+experiments/**/results*/*
+!experiments/**/results*/summary.json
