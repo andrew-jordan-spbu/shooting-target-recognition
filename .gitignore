@@ -86,3 +86,7 @@ ehthumbs.db
 # ──────────────────────────────────────────────────────────────
 *.log
 logs/
+
+# Локальные файлы (из windows-version)
+.claude/settings.local.json
+pip_*check*.txt
