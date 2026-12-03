@@ -3,7 +3,8 @@
 Классический метод учится на тех же частях, что и YOLO: train+valid KNSA и train BAT
 (по одной копии каждого исходного фото — аугментированные дубли Roboflow не берутся;
 отрицательные кандидаты прорежены до --neg-frac). Порог — по кросс-валидации с группировкой
-по исходному фото (5 частей). Сравнение — на test каждого датасета: эти фото не видел ни один метод.
+по исходному фото (5 частей). Сравнение — на test каждого датасета. Часть фото KNSA test лежит
+в BAT train (датасеты пересекаются, см. leak_check.py); --clean-test оставляет только чистые фото.
 Порог YOLO подбирается по valid обоих датасетов (BAT valid в обучении классики не участвует).
 
     ../../.venv-exp/bin/python eval_holes.py \
@@ -14,6 +15,7 @@ import argparse
 import json
 import math
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -96,6 +98,9 @@ def main():
     ap_.add_argument("--yolo", nargs="+", default=["preds_yolo.json"])
     ap_.add_argument("--out", default="results")
     ap_.add_argument("--neg-frac", type=float, default=0.3, help="доля отрицательных кандидатов в обучении")
+    ap_.add_argument("--clean-test", action="store_true",
+                     help="оставить в test только фото, чьих источников нет в train/valid ни одного датасета "
+                          "(как в leak_check.py)")
     args = ap_.parse_args()
     out = Path(args.out); out.mkdir(exist_ok=True)
     rng = np.random.default_rng(0)
@@ -116,6 +121,14 @@ def main():
                     continue
                 seen.add(it["source"])
             items.append(it)
+
+    if args.clean_test:
+        def group(source):  # кадры одного видео — одна группа (как в leak_check.py)
+            return re.sub(r"_\d{2}$", "", source)
+        seen_all = {group(i["source"]) for i in items if i["split"] in ("train", "valid")}
+        before = sum(i["split"] == "test" for i in items)
+        items = [i for i in items if i["split"] != "test" or group(i["source"]) not in seen_all]
+        print(f"очищенный test: {sum(i['split'] == 'test' for i in items)} фото из {before}")
 
     # ── кандидаты и разметка ─────────────────────────────────────────────
     data = []
