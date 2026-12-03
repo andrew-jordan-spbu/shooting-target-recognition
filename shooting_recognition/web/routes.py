@@ -477,14 +477,14 @@ def _run_pipeline(source_tuple: tuple) -> None:
 def _draw_zones(frame: np.ndarray, zones: list) -> np.ndarray:
     for zone in zones:
         color = (0, 220, 80) if zone["score"] >= 7 else (0, 165, 255)
-        cx, cy = zone["cx"], zone["cy"]
+        cx, cy = int(round(zone["cx"])), int(round(zone["cy"]))
         if "rx" in zone and "ry" in zone:
-            rx, ry = zone["rx"], zone["ry"]
+            rx, ry = int(round(zone["rx"])), int(round(zone["ry"]))
             cv2.ellipse(frame, (cx, cy), (rx, ry),
                         zone.get("angle", 0.0), 0, 360, color, 1)
             label_x, label_y = cx - rx + 4, cy - ry + 14
         else:
-            r = zone["radius"]
+            r = int(round(zone["radius"]))
             cv2.circle(frame, (cx, cy), r, color, 1)
             label_x, label_y = cx - r + 4, cy - r + 14
         cv2.putText(frame, str(zone["score"]), (label_x, label_y),

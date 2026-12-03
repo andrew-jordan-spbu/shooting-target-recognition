@@ -2,7 +2,9 @@ import json
 from pathlib import Path
 from typing import Optional
 
-from calibration.auto_detect import get_score_from_zones, load_zones, save_zones
+from calibration.auto_detect import (
+    get_score_from_zones, get_score_touch_rule, load_zones, save_zones,
+)
 from config.settings import CALIBRATION_PATH
 
 
@@ -32,6 +34,10 @@ class ZoneStore:
 
     def score_for_point(self, x: float, y: float) -> int:
         return get_score_from_zones(x, y, self.get_zones())
+
+    def score_for_hole(self, x: float, y: float, hole_r: float) -> int:
+        """Score with the ISSF touch rule (hole edge closest to the centre)."""
+        return get_score_touch_rule(x, y, hole_r, self.get_zones())
 
     def is_ready(self) -> bool:
         return bool(self.get_zones())

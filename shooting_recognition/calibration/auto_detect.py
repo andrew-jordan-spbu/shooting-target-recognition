@@ -23,6 +23,7 @@ from typing import Optional, Tuple
 import cv2
 import numpy as np
 
+from calibration.black_ellipse import detect_by_bull
 from config.settings import CALIBRATION_PATH
 
 # ── Tunable constants ─────────────────────────────────────────────────────
@@ -39,10 +40,26 @@ def detect_target(frame: np.ndarray) -> Optional[dict]:
     """
     Detect a shooting target and return a calibration zone dict.
 
+    Primary method: fit an ellipse to the black bull and lay out elliptical
+    zones from the ISSF template (calibration.black_ellipse).  If no
+    convincing bull is found, fall back to the ring/Hough pipeline below.
+
     Returns
     -------
-    dict with keys: cx, cy, outer_radius, zones, frame_shape, auto_detected
+    dict with keys: cx, cy, outer_radius, zones, frame_shape, auto_detected,
+    method ("black_ellipse" | "rings")
     """
+    try:
+        result = detect_by_bull(frame)
+    except cv2.error:
+        result = None
+    if result is not None:
+        return result
+    return _detect_by_rings(frame)
+
+
+def _detect_by_rings(frame: np.ndarray) -> dict:
+    """Legacy pipeline: paper mask -> centre -> radial profile -> circles."""
     h, w = frame.shape[:2]
 
     # 1. Downscale for speed
@@ -106,6 +123,7 @@ def detect_target(frame: np.ndarray) -> Optional[dict]:
         "zones": zones,
         "frame_shape": [h, w],
         "auto_detected": auto_detected,
+        "method": "rings",
     }
 
 
@@ -906,6 +924,21 @@ def get_score_from_zones(x: float, y: float, zones: list) -> int:
         elif math.hypot(x - zone["cx"], y - zone["cy"]) <= zone["radius"]:
             return zone["score"]
     return 0
+
+
+def get_score_touch_rule(x: float, y: float, hole_r: float, zones: list) -> int:
+    """
+    ISSF scoring: a hole that touches a ring line counts for the higher zone.
+    Scores the point of the hole edge closest to the target centre.
+    """
+    if not zones:
+        return 0
+    cx, cy = zones[0]["cx"], zones[0]["cy"]
+    d = math.hypot(cx - x, cy - y)
+    if d > 1e-6 and hole_r > 0:
+        k = min(hole_r, d) / d
+        x, y = x + (cx - x) * k, y + (cy - y) * k
+    return get_score_from_zones(x, y, zones)
 
 
 def _point_in_ellipse(
