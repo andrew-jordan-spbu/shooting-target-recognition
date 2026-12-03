@@ -33,6 +33,9 @@ MOTION_DELAY_SEC   = float(os.getenv("MOTION_DELAY_SEC", 1.5))
 
 # --- Model ---
 MODEL_CONFIDENCE = float(os.getenv("MODEL_CONFIDENCE", 0.50))
+# "touch": a hole touching a ring line scores the higher zone (ISSF rule, default);
+# "center": score by the hole centre only.
+SCORING_RULE = os.getenv("SCORING_RULE", "touch").lower()
 
 # Classes that carry a score directly from the model.
 # If the model was trained with 10 zone classes (1–10), list them here.

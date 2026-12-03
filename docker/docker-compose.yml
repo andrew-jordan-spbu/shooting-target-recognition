@@ -31,6 +31,7 @@ services:
       DB_PASSWORD:  ${DB_PASSWORD:-postgres}
       # ── Model inference ───────────────────────────────────
       MODEL_CONFIDENCE: ${MODEL_CONFIDENCE:-0.35}
+      SCORING_RULE: ${SCORING_RULE:-touch}
       # ── Motion detection ──────────────────────────────────
       MOTION_THRESHOLD: ${MOTION_THRESHOLD:-5000}
       MOTION_DELAY_SEC: ${MOTION_DELAY_SEC:-1.5}

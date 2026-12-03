@@ -1,6 +1,7 @@
 from typing import Any, Dict, List
 
 from calibration.zone_store import ZoneStore
+from config.settings import SCORING_RULE
 
 _IOU_THRESHOLD = 0.40
 
@@ -36,7 +37,13 @@ class ShotScorer:
         """
         if self._zone_store.is_ready():
             cx, cy = hole["center"]
-            zone_score = self._zone_store.score_for_point(cx, cy)
+            box = hole.get("box")
+            if SCORING_RULE == "touch" and box:
+                # hole radius ~ quarter of (box width + box height)
+                hole_r = 0.25 * ((box[2] - box[0]) + (box[3] - box[1]))
+                zone_score = self._zone_store.score_for_hole(cx, cy, hole_r)
+            else:
+                zone_score = self._zone_store.score_for_point(cx, cy)
             if zone_score > 0:
                 return zone_score
             # Hole detected but outside all calibration zones (e.g. miss)
