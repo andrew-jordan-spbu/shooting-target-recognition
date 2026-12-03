@@ -12,6 +12,7 @@ FROM python:3.12
 # libpq-dev, gcc        — psycopg2 build dependencies (some wheels need them)
 # curl                  — HEALTHCHECK
 # tini                  — proper PID 1 (clean signal handling)
+# fonts-dejavu-core     — Unicode font for PDF reports (Cyrillic player names)
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libgl1 \
         libglib2.0-0 \
@@ -20,6 +21,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gcc \
         curl \
         tini \
+        fonts-dejavu-core \
     && rm -rf /var/lib/apt/lists/*
 
 # ── Python environment ──────────────────────────────────────────────────────
