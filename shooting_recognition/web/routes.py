@@ -306,7 +306,10 @@ def finish():
     if session_id:
         finish_session(session_id)
         export_csv(session_id)
-        export_pdf(session_id)
+        try:
+            export_pdf(session_id)
+        except Exception:
+            log.exception("PDF export failed for session %s", session_id)
 
     return redirect(url_for("main.result_view", session_id=session_id))
 
