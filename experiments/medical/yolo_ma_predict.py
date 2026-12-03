@@ -11,7 +11,7 @@ import cv2
 from ultralytics import YOLO
 
 from make_yolo import TILE, tiles
-from ma_classic import nms
+from ma_classic import nms, preprocess_paper
 
 
 def main():
@@ -21,12 +21,15 @@ def main():
     ap.add_argument("--splits", nargs="+", default=["val", "test"])
     ap.add_argument("--conf", type=float, default=0.01)
     ap.add_argument("--out", default="preds_yolo_ma.json")
+    ap.add_argument("--input", choices=["rgb", "paper"], default="rgb")
     a = ap.parse_args()
     model = YOLO(a.weights)
     items = [i for i in json.load(open(Path(a.norm) / "index.json")) if i["split"] in a.splits]
     out, t_total = {}, 0.0
     for n, it in enumerate(items, 1):
         im = cv2.imread(it["img"])
+        if a.input == "paper":
+            im = preprocess_paper(im, cv2.imread(it["mask"], cv2.IMREAD_GRAYSCALE) > 0)
         h, w = im.shape[:2]
         crops, offs = [], []
         for x0, y0 in tiles(w, h):

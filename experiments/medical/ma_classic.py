@@ -55,6 +55,22 @@ def _hessian(img, s):
     return hxx, hyy, hxy
 
 
+def preprocess_paper(im, mask):
+    """3-channel input after the reference paper: [0.5R+0.5G, CLAHE(median − gray), CLAHE(green)].
+    Used instead of RGB for the "preprocessed input" YOLO variant."""
+    gray = _gray(im)
+    gray[~mask] = float(np.median(gray[mask]))
+    g8 = np.clip(gray, 0, 255).astype(np.uint8)
+    diff = np.clip(cv2.medianBlur(g8, 25).astype(np.float32) - gray, 0, None)
+    diff = np.clip(diff * 4, 0, 255).astype(np.uint8)          # fixed gain: same scale on every photo
+    clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
+    green = im[:, :, 1].copy()
+    green[~mask] = int(np.median(green[mask]))
+    out = cv2.merge([g8, clahe.apply(diff), clahe.apply(green)])
+    out[~mask] = 0
+    return out
+
+
 # ── 1. circular Hough baseline ──────────────────────────────────────────
 
 def cht_map(im, mask):
