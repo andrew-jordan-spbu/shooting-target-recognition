@@ -99,3 +99,7 @@ experiments/**/*.log
 experiments/**/preds_*.json
 experiments/**/results*/*
 !experiments/**/results*/summary.json
+
+# данные микроаневризм (IDRiD, DDR): нормированные снимки и тайлы YOLO — генерируются скриптами
+experiments/medical/data/
+!experiments/medical/results/ma_example.jpg
