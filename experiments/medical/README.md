@@ -121,6 +121,28 @@ mAP@50 на тайлах val — 0,495 против 0,454.
 поданных на вход 1280 (`imgsz=1280`, batch 6, до 20 эпох; ранняя остановка после 9-й, mAP@50 на val скакал
 от 0,16 до 0,36). Стало хуже базовой модели: полнота на IDRiD 0,58 против 0,72, CPM 0,185 против 0,250.
 
+### Другие архитектуры
+
+| Вариант (тест) | IDRiD F1 / AP / CPM | DDR F1 / AP / CPM | время на снимок, CT 153 |
+| --- | --- | --- | --- |
+| YOLOv8m, RGB (базовый) | 0,601 / **0,660** / **0,250** | 0,382 / 0,310 / 0,177 | — |
+| YOLOv8m-P2 | 0,565 / 0,549 / 0,167 | 0,361 / 0,275 / 0,155 | 0,32 с |
+| RT-DETR-L | **0,623** / 0,651 / 0,229 | **0,400** / **0,328** / **0,185** | 0,36 с |
+| U-Net с кодировщиком YOLOv8m | 0,610 / 0,526 / 0,180 | 0,383 / 0,265 / 0,170 | 0,21 с |
+
+- **YOLOv8m-P2** (`model=yolov8m-p2.yaml pretrained=yolov8m.pt`): добавлен уровень детекции с шагом 4 px под
+  мелкие объекты; перенесено 319 из 581 тензора весов COCO. Ранняя остановка на 35-й эпохе (лучшая — 15-я),
+  mAP@50 на тайлах val 0,39 против 0,45 у базовой. Хуже базовой: новые слои головы учатся с нуля.
+- **RT-DETR-L** (`rtdetr-l.pt`, COCO; те же тайлы и аугментации, batch 8): лучшая эпоха — 27-я, mAP@50
+  на тайлах val 0,475. В отличие от пробоин, не уступает YOLOv8m: F1 выше на обоих датасетах, на DDR выше
+  все метрики, на IDRiD ниже CPM. Предсказание — `yolo_ma_predict.py --arch rtdetr`.
+- **U-Net** (`unet_ma.py`): цель — диски диаметром МА по разметке, фрагменты 256×256 (половина — рядом с МА),
+  BCE + Dice; находки — локальные максимумы карты вероятностей в окне 9 px. С нуля (`--arch unet`, вход RGB
+  или признаки эксперта) сеть за 6 эпох не вышла из решения «везде фон»: AP на val ≈ 0, хотя один батч
+  запоминает. С кодировщиком YOLOv8m (`--arch yolov8m`, слои 0–9 с весами COCO, вход RGB 0–1) обучилась:
+  лучшая эпоха 36 из 40, AP на val 0,49. F1 на уровне детекторов, но AP и CPM ниже: вероятность в максимуме
+  почти насыщается (порог по val 0,99) и хуже ранжирует находки.
+
 Время у DoH + бустинга и Хафа — на Маке без нормировки и чтения файла; у YOLOv8m — сеть по ≈ 20 тайлам
 на снимок в CT 153.
 
@@ -146,6 +168,8 @@ mAP@50 на тайлах val — 0,495 против 0,454.
   ошибку больше 5 %, а порог подбирался под F1, а не под подсчёт.
 - DDR труднее IDRiD: снимки мельче, МА бледнее. Часть «ложных» срабатываний YOLO
   на иллюстрации похожа на неразмеченные МА.
+- Другие архитектуры (RT-DETR-L, U-Net с предобученным кодировщиком) дают результат того же уровня,
+  что YOLOv8m; YOLOv8m-P2 хуже. Предел задают размер МА и объём данных, а не выбор сети.
 
 ## Как воспроизвести
 
@@ -163,6 +187,11 @@ $PY eval_ma.py --norm data/norm --methods cht blobs --out results   # ≈ 15 м�
 #     imgsz=640 epochs=80 patience=20 batch=16 flipud=0.5 degrees=15 scale=0.2 seed=0
 #   ... --entrypoint python ... yolo_ma_predict.py --weights runs/ma_yolov8m/weights/best.pt
 $PY eval_ma.py --norm data/norm --methods --yolo results/preds_yolo_ma.json --out results
+# другие архитектуры (CT 153, тот же контейнер):
+#   yolo detect train model=yolov8m-p2.yaml pretrained=yolov8m.pt ...      (параметры как у YOLOv8m)
+#   yolo detect train model=rtdetr-l.pt batch=8 ...; yolo_ma_predict.py --arch rtdetr --weights runs/ma_rtdetr_l/weights/best.pt
+#   python unet_ma.py train --arch yolov8m --encoder-weights yolov8m.pt --lr 1e-3 --epochs 40 --val-every 4 --patience 4 --out runs/ma_unet_yolov8m
+#   python unet_ma.py predict --weights runs/ma_unet_yolov8m/best.pt --out preds_unet_yolov8m_ma.json
 $PY figure_ma.py --id idrid/IDRiD_55 --crop 360
 # обзорные листы для показа (../figures): ma_overview.py, ma_gt_vs_pred.py --id idrid/IDRiD_55
 ```

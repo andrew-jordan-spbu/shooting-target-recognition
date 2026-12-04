@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 
 import cv2
-from ultralytics import YOLO
+from ultralytics import RTDETR, YOLO
 
 from make_yolo import TILE, tiles
 from ma_classic import nms, preprocess_expert, preprocess_paper
@@ -23,8 +23,9 @@ def main():
     ap.add_argument("--out", default="preds_yolo_ma.json")
     ap.add_argument("--input", choices=["rgb", "paper", "expert"], default="rgb")
     ap.add_argument("--imgsz", type=int, default=TILE, help="network input size for a tile (1280 = 2x upscale)")
+    ap.add_argument("--arch", choices=["yolo", "rtdetr"], default="yolo", help="ultralytics model class")
     a = ap.parse_args()
-    model = YOLO(a.weights)
+    model = (RTDETR if a.arch == "rtdetr" else YOLO)(a.weights)
     items = [i for i in json.load(open(Path(a.norm) / "index.json")) if i["split"] in a.splits]
     out, t_total = {}, 0.0
     for n, it in enumerate(items, 1):
