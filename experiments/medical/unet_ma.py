@@ -1,8 +1,9 @@
 """U-Net segmentation of microaneurysms on normalised fundus photos (make_norm.py), MA → local maxima.
 
 The target is a disc of the MA diameter at every annotated MA (the same points eval_ma.py scores).
-Training uses 256×256 patches, half of them centred near an MA; the network is trained from scratch
-(no pretrained weights). Prediction runs the whole photo in overlapping tiles, takes local maxima of
+Training uses 256×256 patches, a share of them (--pos-frac) centred near an MA; per-photo channel
+statistics and FOV pixels are computed once (data/norm/unet_stats.pkl), so a step only decodes the photo
+and standardises the patches. --arch unet is trained from scratch, --arch yolov8m uses a COCO encoder. Prediction runs the whole photo in overlapping tiles, takes local maxima of
 the probability map inside the FOV and writes JSON id → [[x, y, conf, r]] for eval_ma.py --yolo.
 
     python unet_ma.py train   --norm data/norm --out runs/ma_unet
@@ -109,7 +110,8 @@ def to_input(im, fov, mode="rgb"):
         im = preprocess_expert(im, fov)
     x = im.astype(np.float32)
     m = fov if fov.any() else np.ones(fov.shape, bool)
-    mu, sd = x[m].mean(0), x[m].std(0) + 1e-3
+    xm = x[m].astype(np.float64)              # float32 sums over millions of pixels drift
+    mu, sd = xm.mean(0).astype(np.float32), (xm.std(0) + 1e-3).astype(np.float32)
     x = (x - mu) / sd
     x[~fov] = 0
     return x.transpose(2, 0, 1)
@@ -122,11 +124,50 @@ def disc_target(shape, ma):
     return t
 
 
-class Patches(torch.utils.data.Dataset):
-    """One item = one photo read once → `k` patches (half centred near an MA, half anywhere in the FOV)."""
+FOV_SAMPLE = 16384   # FOV pixels kept per photo for the centres of random patches
 
-    def __init__(self, items, k=8, reps=1, mode="rgb"):
-        self.items, self.k, self.reps, self.mode = items, k, reps, mode
+
+def photo_stats(items, mode, cache=None):
+    """path → (mean, std of the channels inside the FOV or None for rgb01, sample of FOV pixels (y, x)).
+
+    Computed once (the slow full-photo pass of to_input) and cached, so a training step only decodes
+    the photo and cuts patches. Only for rgb / rgb01 input: expert input needs the whole photo anyway."""
+    import pickle
+    have = pickle.load(open(cache, "rb")) if cache and Path(cache).exists() else {}
+    rng, todo = np.random.default_rng(0), [it for it in items if (it["img"], mode) not in have]
+    for it in todo:
+        im = cv2.imread(it["img"])
+        fov = cv2.imread(it["mask"], cv2.IMREAD_GRAYSCALE) > 0
+        ys, xs = np.nonzero(fov)
+        pick = rng.choice(len(ys), min(FOV_SAMPLE, len(ys)), replace=False) if len(ys) else []
+        norm = None
+        if mode == "rgb":
+            m = fov if fov.any() else np.ones(fov.shape, bool)
+            x = im[m].astype(np.float64)
+            norm = (x.mean(0).astype(np.float32), (x.std(0) + 1e-3).astype(np.float32))
+        have[(it["img"], mode)] = (norm, np.stack([ys[pick], xs[pick]], 1).astype(np.int32))
+    if cache and todo:
+        pickle.dump(have, open(cache, "wb"))
+    return {it["img"]: have[(it["img"], mode)] for it in items}
+
+
+def patch_input(im, fov, mode, norm):
+    """to_input on a crop: same values as cropping to_input of the whole photo (rgb / rgb01)."""
+    if mode == "rgb01":
+        x = im[:, :, ::-1].astype(np.float32) / 255.0
+    else:
+        x = (im.astype(np.float32) - norm[0]) / norm[1]
+    x[~fov] = 0
+    return x.transpose(2, 0, 1)
+
+
+class Patches(torch.utils.data.Dataset):
+    """One item = one photo read once → `k` patches (share `pos_frac` centred near an MA, the rest anywhere
+    in the FOV). With `stats` (photo_stats) only the patches are standardised, not the whole photo."""
+
+    def __init__(self, items, k=8, reps=1, mode="rgb", pos_frac=0.5, stats=None):
+        self.items, self.k, self.reps, self.mode, self.pos_frac = items, k, reps, mode, pos_frac
+        self.stats = stats
 
     def __len__(self):
         return len(self.items) * self.reps
@@ -136,20 +177,31 @@ class Patches(torch.utils.data.Dataset):
         rng = np.random.default_rng()
         im = cv2.imread(it["img"])
         fov = cv2.imread(it["mask"], cv2.IMREAD_GRAYSCALE) > 0
-        tgt = disc_target(im.shape[:2], it["ma"])
-        x = to_input(im, fov, self.mode)
-        h, w = tgt.shape
-        ys, xs = np.nonzero(fov)
+        h, w = fov.shape
+        if self.stats is None:
+            tgt = disc_target(im.shape[:2], it["ma"])
+            x = to_input(im, fov, self.mode)
+            ys, xs = np.nonzero(fov)
+            pts = np.stack([ys, xs], 1)
+        else:
+            norm, pts = self.stats[it["img"]]
         xb, yb = [], []
+        n_pos = int(round(self.k * self.pos_frac))
         for j in range(self.k):
-            if j % 2 == 0 and it["ma"]:
+            if j < n_pos and it["ma"]:
                 cx, cy, _ = it["ma"][rng.integers(len(it["ma"]))]
                 cx += rng.integers(-PATCH // 2 + 16, PATCH // 2 - 16)
                 cy += rng.integers(-PATCH // 2 + 16, PATCH // 2 - 16)
             else:
-                p = rng.integers(len(ys)); cx, cy = xs[p], ys[p]
+                cy, cx = pts[rng.integers(len(pts))]
             x0 = int(np.clip(cx - PATCH // 2, 0, w - PATCH)); y0 = int(np.clip(cy - PATCH // 2, 0, h - PATCH))
-            px = x[:, y0:y0 + PATCH, x0:x0 + PATCH]; pt = tgt[y0:y0 + PATCH, x0:x0 + PATCH]
+            if self.stats is None:
+                px = x[:, y0:y0 + PATCH, x0:x0 + PATCH]; pt = tgt[y0:y0 + PATCH, x0:x0 + PATCH]
+            else:
+                sl = (slice(y0, y0 + PATCH), slice(x0, x0 + PATCH))
+                px = patch_input(im[sl], fov[sl], self.mode, norm)
+                pt = disc_target((PATCH, PATCH), [(round(mx) - x0, round(my) - y0, d) for mx, my, d in it["ma"]
+                                                  if -d <= mx - x0 < PATCH + d and -d <= my - y0 < PATCH + d])
             if rng.random() < 0.5:
                 px, pt = px[:, :, ::-1], pt[:, ::-1]
             if rng.random() < 0.5:
@@ -243,7 +295,13 @@ def train(a, items, dev):
     torch.manual_seed(0)
     tr = [i for i in items if i["split"] == "train"]
     va = [i for i in items if i["split"] == "val"]
-    dl = torch.utils.data.DataLoader(Patches(tr, k=a.k, reps=a.reps, mode=a.input), batch_size=a.imgs, shuffle=True,
+    stats = None
+    if a.input in ("rgb", "rgb01"):
+        t0 = time.time()
+        stats = photo_stats(tr, a.input, Path(a.norm) / "unet_stats.pkl")
+        print(f"photo stats: {len(stats)} photos, {time.time() - t0:.0f} s", flush=True)
+    dl = torch.utils.data.DataLoader(Patches(tr, k=a.k, reps=a.reps, mode=a.input, pos_frac=a.pos_frac, stats=stats),
+                                     batch_size=a.imgs, shuffle=True,
                                      num_workers=a.workers, collate_fn=collate, drop_last=True,
                                      persistent_workers=a.workers > 0)
     model = build(a.arch, a.base, a.encoder_weights).to(dev)
@@ -252,7 +310,7 @@ def train(a, items, dev):
     rest = [p_ for p_ in model.parameters() if id(p_) not in ids]
     groups = [{"params": rest, "lr": a.lr}] + ([{"params": enc, "lr": a.lr * a.enc_lr_mult}] if enc else [])
     opt = torch.optim.AdamW(groups, lr=a.lr, weight_decay=1e-4)
-    sched = torch.optim.lr_scheduler.OneCycleLR(opt, [g["lr"] for g in groups], total_steps=a.epochs * len(dl), pct_start=0.05)
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, [g["lr"] for g in groups], total_steps=a.epochs * len(dl), pct_start=a.warmup)
     scaler = torch.amp.GradScaler(enabled=dev.type == "cuda")
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     best, bad, log = -1.0, 0, []
@@ -309,6 +367,8 @@ def main():
     ap.add_argument("--val-every", type=int, default=3)
     ap.add_argument("--pos-weight", type=float, default=1.0, help="BCE weight of MA pixels (they are <1 %% of a patch)")
     ap.add_argument("--patience", type=int, default=5)
+    ap.add_argument("--pos-frac", type=float, default=0.5, help="share of patches centred near an MA")
+    ap.add_argument("--warmup", type=float, default=0.05, help="OneCycle warm-up share of all steps")
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--limit", type=int, default=0, help="debug: at most N photos per split")
     a = ap.parse_args()
