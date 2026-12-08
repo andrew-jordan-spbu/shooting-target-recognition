@@ -101,7 +101,8 @@ def main():
             summary["test"].append({"dataset": ds, "model": m, "thr": thr[m], "P": P, "R": R, "F1": F, "AP": A,
                                     "TP": tp, "FP": fp})
         ms = {m: np.median([src[os.path.basename(k)]["ms"] for k in g]) for m, src in (("YOLOv8m", py), ("RT-DETR-L", pr))}
-        print("время на фото (медиана, MPS):", {m: f"{v:.0f} мс" for m, v in ms.items()})
+        print("время на фото (медиана, устройство — то, на котором считались предсказания):",
+              {m: f"{v:.0f} мс" for m, v in ms.items()})
     Path(args.out).parent.mkdir(exist_ok=True)
     json.dump(summary, open(args.out, "w"), ensure_ascii=False, indent=1)
 

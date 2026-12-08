@@ -256,7 +256,7 @@ def main():
                             "sum_exact": float(np.mean(errs == 0))})
         ms_c = np.median([d.get("ms_total", d["ms"]) for d in test])
         ms_y = np.median([yolo[os.path.basename(d["it"]["path"])]["ms"] for d in test])
-        print(f"время на фото (медиана): классический {ms_c:.0f} мс (CPU), YOLOv8m {ms_y:.0f} мс (MPS)")
+        print(f"время на фото (медиана): классический {ms_c:.0f} мс (CPU), YOLOv8m {ms_y:.0f} мс (устройство, на котором считались предсказания)")
 
         tiles = []
         for d in test[:12]:
