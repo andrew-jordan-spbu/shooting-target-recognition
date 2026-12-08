@@ -21,7 +21,7 @@ from capture.file_source import FileSource
 from capture.ip_stream import IPStreamSource
 from config.settings import (
     ALLOWED_IMAGE_EXT, ALLOWED_VIDEO_EXT,
-    CALIBRATION_FRAMES, MODEL_CONFIDENCE, OUTPUT_FOLDER, RTSP_URL,
+    CALIBRATION_FRAMES, OUTPUT_FOLDER, RTSP_URL,
     SCORING_RULE, UPLOAD_FOLDER,
 )
 from database.models import (
@@ -29,7 +29,7 @@ from database.models import (
     get_session, get_session_shots, update_session_zones,
 )
 from motion.detector import MotionDetector
-from recognition.model import TargetModel, model_label
+from recognition import detectors
 from recognition.scorer import ShotScorer
 from reporting.csv_report import export_csv
 from reporting.labels import settings_summary
@@ -75,7 +75,8 @@ def index():
 
 def _render_index(error: str | None = None, status: int = 200):
     """Start page; shows the running session (if any) and a form error inline."""
-    model = TargetModel()
+    key = detectors.resolve_key(None)
+    model = detectors.create(key)
     with _lock:
         active = None
         if _state["running"]:
@@ -87,9 +88,11 @@ def _render_index(error: str | None = None, status: int = 200):
     return render_template(
         "index.html",
         default_rtsp_url=RTSP_URL,
-        model_label=model_label(),
+        models=detectors.available_models(),
+        model_key=key,
+        model_label=detectors.label(key),
         model_mock=model.mock,
-        default_conf=round(MODEL_CONFIDENCE, 2),
+        default_conf=detectors.default_conf(key),
         default_rule=SCORING_RULE,
         active=active,
         error=error,
@@ -98,15 +101,16 @@ def _render_index(error: str | None = None, status: int = 200):
 
 def _session_settings(form) -> dict:
     """Recognition settings chosen on the start page (validated, with defaults)."""
+    key = detectors.resolve_key(form.get("model"))
     try:
-        conf = float(form.get("conf", MODEL_CONFIDENCE))
+        conf = float(form.get("conf", detectors.default_conf(key)))
     except (TypeError, ValueError):
-        conf = MODEL_CONFIDENCE
+        conf = detectors.default_conf(key)
     conf = round(min(0.95, max(0.05, conf)), 2)
     rule = form.get("scoring_rule", SCORING_RULE)
     if rule not in ("touch", "center"):
         rule = SCORING_RULE
-    return {"model": model_label(), "conf": conf, "scoring_rule": rule}
+    return {"model": detectors.label(key), "model_key": key, "conf": conf, "scoring_rule": rule}
 
 
 @bp.route("/start", methods=["POST"])
@@ -399,7 +403,7 @@ def download(filename: str):
 def _run_pipeline(source_tuple: tuple, settings: dict | None = None) -> None:
     src_type, src_val = source_tuple
     settings = settings or {}
-    model = TargetModel(conf=settings.get("conf"))
+    model = detectors.create(settings.get("model_key"), conf=settings.get("conf"))
     scorer = ShotScorer(rule=settings.get("scoring_rule"))
     motion = MotionDetector()
     zone_store = ZoneStore()

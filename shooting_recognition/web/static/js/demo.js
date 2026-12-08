@@ -26,7 +26,7 @@ const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;',
 
 async function load(name) {
   if (cache[name]) return cache[name];
-  const r = await fetch('/demo/photo/' + encodeURIComponent(name));
+  const r = await fetch('/demo/photo/' + encodeURIComponent(name) + '?model=' + encodeURIComponent(cfg.model));
   const data = await r.json();
   if (!r.ok || data.error) throw new Error(data.error || r.statusText);
   const img = new Image();

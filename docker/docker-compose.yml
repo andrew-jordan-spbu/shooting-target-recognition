@@ -30,7 +30,12 @@ services:
       DB_USER:      postgres
       DB_PASSWORD:  ${DB_PASSWORD:-postgres}
       # ── Model inference ───────────────────────────────────
+      # Default thresholds per detector (picked on KNSA + BAT valid) and the one preselected
+      # on the start page: yolov8m | rtdetr-l | fusion. RT-DETR-L needs rtdetr_best.pt in weights/.
       MODEL_CONFIDENCE: ${MODEL_CONFIDENCE:-0.35}
+      RTDETR_CONFIDENCE: ${RTDETR_CONFIDENCE:-0.55}
+      FUSION_CONFIDENCE: ${FUSION_CONFIDENCE:-0.50}
+      DEFAULT_MODEL: ${DEFAULT_MODEL:-yolov8m}
       SCORING_RULE: ${SCORING_RULE:-touch}
       TIMEZONE: ${TIMEZONE:-Europe/Moscow}
       # ── Motion detection ──────────────────────────────────

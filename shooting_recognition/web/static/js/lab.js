@@ -1,10 +1,9 @@
-/* «Проверка фото» (/lab): draw calibration zones and detections, filter by threshold
-   on the client, compare two models and score against optional YOLO labels. */
+/* «Проверка фото» (/lab): draw calibration zones and detections, filter by a threshold
+   per model on the client, compare models and score against optional YOLO labels. */
 
 const form      = document.getElementById('lab-form');
 const filesIn   = document.getElementById('lab-files');
-const confIn    = document.getElementById('lab-conf');
-const confOut   = document.getElementById('lab-conf-out');
+const thrEl     = document.getElementById('lab-thr');
 const statusEl  = document.getElementById('lab-status');
 const runBtn    = document.getElementById('lab-run');
 const summaryEl = document.getElementById('lab-summary');
@@ -17,15 +16,33 @@ const COLOR = {
 
 let data = null;        // last /lab/analyze response
 const images = {};      // photo index → loaded <img>
+const LABELS = {};      // model key → label
+const thr = {};         // model key → current threshold (starts at the model's default)
+(window.LAB_MODELS || []).forEach(m => { LABELS[m.key] = m.label; thr[m.key] = m.conf; });
 
 const fmt = (v, d = 1) => Number(v).toFixed(d).replace('.', ',');
 const pct = v => (v === null || Number.isNaN(v)) ? '—' : fmt(100 * v, 1) + ' %';
-const conf = () => Number(confIn.value);
 const rule = () => document.querySelector('input[name=rule]:checked').value;
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-function showConf() { confOut.value = fmt(conf(), 2); }
-showConf();
+const modeKeys = () => {
+  const el = document.querySelector('input[name=mode]:checked');
+  return el ? el.value.split(',') : [];
+};
+
+// One threshold slider per model of the chosen mode.
+function buildSliders(keys) {
+  thrEl.innerHTML = keys.map(k => `
+    <label for="thr-${k}">Порог ${esc(LABELS[k] || k)}: <output id="thr-out-${k}">${fmt(thr[k], 2)}</output></label>
+    <input type="range" id="thr-${k}" data-key="${k}" min="0.05" max="0.95" step="0.01" value="${thr[k]}">`).join('');
+  thrEl.querySelectorAll('input[type=range]').forEach(el => el.addEventListener('input', () => {
+    const k = el.dataset.key;
+    thr[k] = Number(el.value);
+    document.getElementById('thr-out-' + k).value = fmt(thr[k], 2);
+    render();
+  }));
+}
+buildSliders(modeKeys());
 
 // ── Geometry ─────────────────────────────────────────────────────────────
 
@@ -50,8 +67,8 @@ function match(dets, boxes) {
   });
 }
 
-function visible(model) {
-  return model.holes.filter(h => h.conf >= conf()).sort((a, b) => b.conf - a.conf);
+function visible(model, key) {
+  return model.holes.filter(h => h.conf >= thr[key]).sort((a, b) => b.conf - a.conf);
 }
 
 // ── Per-photo analysis for the current threshold and rule ────────────────
@@ -64,18 +81,21 @@ function analyse(photo) {
   const keys = modelKeys(photo);
   const out = {};
   keys.forEach(k => {
-    const dets = visible(photo.models[k]);
+    const dets = visible(photo.models[k], k);
     const sum = dets.reduce((s, h) => s + h[rule()], 0);
     let tp = null;
     if (photo.gt) tp = match(dets, photo.gt).filter(j => j >= 0).length;
     out[k] = { dets, sum, tp, only: new Set() };
   });
-  if (keys.length === 2) {
-    const [a, b] = keys;
-    const mA = match(out[a].dets, out[b].dets.map(h => h.box));
-    const hitB = new Set(mA.filter(j => j >= 0));
-    mA.forEach((j, i) => { if (j < 0) out[a].only.add(i); });
-    out[b].dets.forEach((_, i) => { if (!hitB.has(i)) out[b].only.add(i); });
+  // "only this model": not matched by any other compared model
+  if (keys.length >= 2) {
+    keys.forEach(a => {
+      const seen = new Set();
+      keys.filter(b => b !== a).forEach(b => {
+        match(out[a].dets, out[b].dets.map(h => h.box)).forEach((j, i) => { if (j >= 0) seen.add(i); });
+      });
+      out[a].dets.forEach((_, i) => { if (!seen.has(i)) out[a].only.add(i); });
+    });
   }
   return out;
 }
@@ -135,7 +155,7 @@ function render() {
   if (!data) return;
   const photos = data.photos.filter(p => !p.error);
   const keys = photos.length ? modelKeys(photos[0]) : [];
-  const compare = keys.length === 2;
+  const compare = keys.length >= 2;
   const results = photos.map(analyse);
 
   // summary
@@ -152,7 +172,7 @@ function render() {
     const P = withGt && nDetGt ? tp / nDetGt : null, R = withGt && nGt ? tp / nGt : null;
     const F = P !== null && R !== null && P + R > 0 ? 2 * P * R / (P + R) : null;
     const only = compare ? photos.reduce((s, _, i) => s + results[i][k].only.size, 0) : null;
-    return `<tr><td>${esc(photos[0].models[k].label)}</td><td>${n}</td><td>${sum}</td>
+    return `<tr><td>${esc(photos[0].models[k].label)}</td><td>${fmt(thr[k], 2)}</td><td>${n}</td><td>${sum}</td>
       ${compare ? `<td>${only}</td>` : ''}
       <td>${fmt(med)}</td><td>${pct(P)}</td><td>${pct(R)}</td><td>${pct(F)}</td></tr>`;
   }).join('');
@@ -161,9 +181,9 @@ function render() {
   photos.forEach(p => { methods[p.calibration.method_label] = (methods[p.calibration.method_label] || 0) + 1; });
   summaryEl.classList.remove('hidden');
   summaryEl.innerHTML = `
-    <h3>Сводка: ${photos.length} фото, порог ${fmt(conf(), 2)}, подсчёт ${rule() === 'touch' ? 'по касанию' : 'по центру'}</h3>
+    <h3>Сводка: ${photos.length} фото, подсчёт ${rule() === 'touch' ? 'по касанию' : 'по центру'}</h3>
     <table class="lab-table">
-      <tr><th>Модель</th><th>Пробоин</th><th>Сумма очков</th>${compare ? '<th>Только эта модель</th>' : ''}
+      <tr><th>Модель</th><th>Порог</th><th>Пробоин</th><th>Сумма очков</th>${compare ? '<th>Только эта модель</th>' : ''}
           <th>Медиана, мс</th><th>Точность</th><th>Полнота</th><th>F1</th></tr>
       ${rows}
     </table>
@@ -173,7 +193,7 @@ function render() {
     <div class="lab-legend">
       <span><i style="background:${COLOR.zoneBull}"></i>зоны 7–10</span>
       <span><i style="background:${COLOR.zoneOuter}"></i>зоны 1–6</span>
-      ${compare ? `<span><i style="background:${COLOR.both}"></i>нашли обе модели</span>
+      ${compare ? `<span><i style="background:${COLOR.both}"></i>нашла и другая модель</span>
                    <span><i style="background:${COLOR.only}"></i>нашла только эта модель</span>`
                 : `<span><i style="background:${COLOR.single}"></i>пробоина</span>`}
       <span><i style="background:${COLOR.gt}"></i>разметка</span>
@@ -221,7 +241,10 @@ function render() {
 
 // ── Events ───────────────────────────────────────────────────────────────
 
-confIn.addEventListener('input', () => { showConf(); render(); });
+// Sliders follow the shown results; before the first run they follow the chosen mode.
+document.querySelectorAll('input[name=mode]').forEach(el => el.addEventListener('change', () => {
+  if (!data) buildSliders(modeKeys());
+}));
 document.querySelectorAll('input[name=rule]').forEach(el => el.addEventListener('change', render));
 
 form.addEventListener('submit', async e => {
@@ -246,6 +269,7 @@ form.addEventListener('submit', async e => {
       images[i] = img;
     })));
     data = d;
+    buildSliders(d.order);
     statusEl.textContent = `Готово за ${fmt((performance.now() - t0) / 1000)} с`;
     render();
   } catch (err) {

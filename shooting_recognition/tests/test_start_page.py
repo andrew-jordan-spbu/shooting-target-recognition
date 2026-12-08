@@ -15,6 +15,8 @@ from flask import Flask  # noqa: E402
 
 from web import routes  # noqa: E402
 
+LABELS = {"yolov8m": "YOLOv8m", "rtdetr-l": "RT-DETR-L", "fusion": "YOLOv8m + RT-DETR-L"}
+
 
 def make_app() -> Flask:
     app = Flask(__name__, template_folder=str(ROOT / "web" / "templates"),
@@ -26,8 +28,9 @@ def make_app() -> Flask:
 class StartPageTest(unittest.TestCase):
     def setUp(self):
         self.patches = [
-            mock.patch.object(routes, "TargetModel", return_value=mock.Mock(mock=True)),
-            mock.patch.object(routes, "model_label", return_value="YOLOv8m"),
+            mock.patch.object(routes.detectors, "create", return_value=mock.Mock(mock=True)),
+            mock.patch.object(routes.detectors, "is_available", return_value=True),
+            mock.patch.object(routes.detectors, "label", side_effect=LABELS.get),
             mock.patch.dict(routes._state, {"running": False, "calibration_done": False,
                                             "player_name": "Иван", "session_id": 7}),
         ]
@@ -60,6 +63,14 @@ class StartPageTest(unittest.TestCase):
         html = r.get_data(as_text=True)
         self.assertIn("ещё идёт", html)
         self.assertIn("Вернуться к сессии", html)
+
+    def test_model_choice_with_default_thresholds(self):
+        html = self.client.get("/").get_data(as_text=True)
+        for key, label in LABELS.items():
+            self.assertIn(f'value="{key}"', html)
+            self.assertIn(label, html)
+        self.assertIn('data-conf="0.55"', html)       # RT-DETR-L default threshold
+        self.assertRegex(html, r'value="yolov8m"[^>]*\n?[^>]*checked')
 
     def test_form_error_shown_on_page(self):
         r = self.client.post("/start", data={"player_name": "Пётр", "source_type": "ip", "rtsp_url": " "})

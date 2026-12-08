@@ -3,8 +3,9 @@
 
 No session and no database: each uploaded photo is calibrated, run through
 the selected model(s) at a low confidence (LAB_MIN_CONF) and returned as JSON.
-The page filters by threshold on the client, so moving the slider does not
-re-run inference. Optional YOLO label files (same stem, .txt) give ground truth.
+The fusion of two models reuses their outputs instead of running them again.
+The page filters by threshold on the client (one slider per model, starting at
+the model's default), so moving a slider does not re-run inference. Optional YOLO label files (same stem, .txt) give ground truth.
 """
 import base64
 import logging
@@ -18,37 +19,24 @@ import numpy as np
 from flask import Blueprint, abort, jsonify, render_template, request
 
 from calibration.auto_detect import detect_target, get_score_from_zones, get_score_touch_rule
-from config.settings import DEMO_DIR, MODEL_CONFIDENCE, MODEL_PATH, SCORING_RULE
-from recognition.model import TargetModel, model_label
+from config.settings import DEMO_DIR, SCORING_RULE
+from recognition import detectors
+from recognition.detectors import FUSION_PART_CONF, MODELS, available_models
+from recognition.fusion import fuse_detections
+from recognition.model import TargetModel
 from reporting.labels import calibration_label
 
 log = logging.getLogger(__name__)
 
 lab_bp = Blueprint("lab", __name__)
 
-WEIGHTS_DIR = Path(MODEL_PATH).parent
-LAB_MIN_CONF = 0.05
+LAB_MIN_CONF = FUSION_PART_CONF   # same level, so the lab fusion matches the session one
 MAX_PHOTOS = 20
 PREVIEW_MAX_SIDE = 1280
 IMAGE_EXT = {".jpg", ".jpeg", ".png"}
 # Ground-truth boxes larger than this share of the image side are targets or
 # bulls (classes "Target", "black_contour" in KNSA/BAT), not holes.
 GT_MAX_HOLE_SIDE = 0.08
-
-# key → weights file; the first one is the model used in sessions.
-MODELS = {
-    "yolov8m": Path(MODEL_PATH),
-    "rtdetr-l": WEIGHTS_DIR / "rtdetr_best.pt",
-}
-
-
-def available_models() -> List[Dict[str, Any]]:
-    out = []
-    for key, path in MODELS.items():
-        if path.exists():
-            out.append({"key": key, "label": model_label(path), "file": path.name})
-    return out
-
 
 def _parse_labels(text: str, w: int, h: int) -> List[List[float]]:
     """YOLO label lines → hole boxes [x1, y1, x2, y2] in pixels."""
@@ -100,16 +88,37 @@ def analyze_photo(frame: np.ndarray, model_keys: List[str],
     zones = calib.get("zones", [])
     method = calib.get("method", "")
 
+    raw: Dict[str, Optional[tuple]] = {}   # key → (holes, ms), None when weights are missing
+
+    def run(key: str) -> Optional[tuple]:
+        if key not in raw:
+            spec = MODELS[key]
+            if "parts" in spec:
+                parts = [run(p) for p in spec["parts"]]
+                if any(p is None for p in parts):
+                    raw[key] = None
+                else:
+                    t0 = time.perf_counter()
+                    holes = fuse_detections(parts[0][0], parts[1][0])
+                    ms = sum(p[1] for p in parts) + (time.perf_counter() - t0) * 1000
+                    raw[key] = (holes, ms)
+            else:
+                model = TargetModel(spec["weights"], conf=LAB_MIN_CONF)
+                if model.mock:
+                    raw[key] = None
+                else:
+                    t0 = time.perf_counter()
+                    holes = model.detect(frame)
+                    raw[key] = (holes, (time.perf_counter() - t0) * 1000)
+        return raw[key]
+
     models = {}
     for key in model_keys:
-        model = TargetModel(MODELS[key], conf=LAB_MIN_CONF)
-        if model.mock:
+        res = run(key)
+        if res is None:
             continue
-        t0 = time.perf_counter()
-        holes = model.detect(frame)
-        ms = (time.perf_counter() - t0) * 1000
-        models[key] = {"label": model_label(MODELS[key]), "ms": round(ms, 1),
-                       "holes": _score_holes(holes, zones)}
+        models[key] = {"label": detectors.label(key), "conf": detectors.default_conf(key),
+                       "ms": round(res[1], 1), "holes": _score_holes(res[0], zones)}
 
     return {
         "width": w,
@@ -131,14 +140,14 @@ def lab_view():
     return render_template(
         "lab.html",
         models=available_models(),
-        default_conf=MODEL_CONFIDENCE,
         default_rule=SCORING_RULE,
     )
 
 
 @lab_bp.route("/lab/analyze", methods=["POST"])
 def lab_analyze():
-    keys = [k for k in request.form.get("models", "yolov8m").split(",") if k in MODELS]
+    keys = [k for k in request.form.get("models", detectors.resolve_key(None)).split(",")
+            if detectors.is_available(k)]
     if not keys:
         return jsonify({"error": "Не выбрана модель"}), 400
 
@@ -171,7 +180,7 @@ def lab_analyze():
             continue
         res["name"] = name.name
         results.append(res)
-    # jsonify sorts dict keys, so the model order (session model first) is sent separately
+    # jsonify sorts dict keys, so the model order is sent separately
     return jsonify({"photos": results, "order": keys, "min_conf": LAB_MIN_CONF})
 
 
@@ -192,12 +201,13 @@ def demo_view():
         interval = min(60.0, max(2.0, float(request.args.get("interval", 8))))
     except ValueError:
         interval = 8.0
+    model = detectors.resolve_key(request.args.get("model"))
     try:
-        conf = min(0.95, max(0.05, float(request.args.get("conf", MODEL_CONFIDENCE))))
+        conf = min(0.95, max(0.05, float(request.args.get("conf", detectors.default_conf(model)))))
     except ValueError:
-        conf = MODEL_CONFIDENCE
+        conf = detectors.default_conf(model)
     rule = request.args.get("rule", SCORING_RULE)
-    return render_template("demo.html", interval=interval, conf=conf,
+    return render_template("demo.html", interval=interval, conf=conf, model=model,
                            rule=rule if rule in ("touch", "center") else "touch",
                            demo_dir=str(DEMO_DIR))
 
@@ -212,12 +222,13 @@ def demo_photo(name: str):
     path = next((p for p in demo_photos() if p.name == name), None)
     if path is None:
         abort(404)
-    key = (path.name, path.stat().st_mtime)
+    model = detectors.resolve_key(request.args.get("model"))
+    key = (path.name, path.stat().st_mtime, model)
     if key not in _demo_cache:
         frame = cv2.imread(str(path))
         if frame is None:
             return jsonify({"name": name, "error": "Не удалось прочитать изображение"}), 422
-        res = analyze_photo(frame, [next(iter(MODELS))])
+        res = analyze_photo(frame, [model])
         res["name"] = path.name
         _demo_cache[key] = res
     return jsonify(_demo_cache[key])
