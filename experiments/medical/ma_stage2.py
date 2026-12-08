@@ -15,7 +15,8 @@ gradient boosting on hand-crafted features suggested by a CV expert:
   * anatomy: distance to the nearest vessel, to the optic disc and to the fovea, radius in the FOV.
 
 The classifier is trained on val candidates (YOLO never trained on val); the decision threshold
-comes from out-of-fold val predictions; metrics are reported on test with eval_ma.
+comes from out-of-fold val predictions; metrics are reported on test with eval_ma. preds_stage2.json
+holds the test scores and the out-of-fold val scores (for thresholds and ensemble_ma.py).
 
     python ma_stage2.py --yolo results/preds_yolo_ma.json --out results/stage2
 """
@@ -248,7 +249,7 @@ def main():
             res[ds] = ev.evaluate({i["id"]: pt_all.get(i["id"], []) for i in it_}, it_, thr)
         summary["variants"][name] = res
         if name == "все признаки":
-            json.dump(pt_all, open(out / "preds_stage2.json", "w"))
+            json.dump({**pv_all, **pt_all}, open(out / "preds_stage2.json", "w"))   # val: out-of-fold scores
             imp = clf().fit(Xv, yv)
             from sklearn.inspection import permutation_importance
             sub = np.random.default_rng(0).choice(len(yv), min(20000, len(yv)), replace=False)
