@@ -13,6 +13,7 @@ UPLOAD_FOLDER    = BASE_DIR / "uploads"
 DEMO_DIR         = Path(os.getenv("DEMO_DIR", str(BASE_DIR / "demo")))
 OUTPUT_FOLDER    = BASE_DIR / "outputs" / "reports"
 MODEL_PATH       = BASE_DIR / "recognition" / "weights" / "best.pt"
+RTDETR_PATH      = BASE_DIR / "recognition" / "weights" / "rtdetr_best.pt"
 CALIBRATION_PATH = BASE_DIR / "calibration" / "zones.json"
 
 # --- PostgreSQL ---
@@ -34,7 +35,13 @@ MOTION_BLUR_KERNEL = 21
 MOTION_DELAY_SEC   = float(os.getenv("MOTION_DELAY_SEC", 1.5))
 
 # --- Model ---
-MODEL_CONFIDENCE = float(os.getenv("MODEL_CONFIDENCE", 0.50))
+MODEL_CONFIDENCE = float(os.getenv("MODEL_CONFIDENCE", 0.50))   # YOLOv8m
+# Default thresholds of the other detectors, chosen on KNSA + BAT valid
+# (experiments/holes/eval_fusion.py).
+RTDETR_CONFIDENCE = float(os.getenv("RTDETR_CONFIDENCE", 0.55))
+FUSION_CONFIDENCE = float(os.getenv("FUSION_CONFIDENCE", 0.50))
+# Detector preselected on the start page: "yolov8m", "rtdetr-l" or "fusion".
+DEFAULT_MODEL = os.getenv("DEFAULT_MODEL", "yolov8m").lower()
 # "touch": a hole touching a ring line scores the higher zone (ISSF rule, default);
 # "center": score by the hole centre only.
 SCORING_RULE = os.getenv("SCORING_RULE", "touch").lower()

@@ -6,6 +6,7 @@ No GPU, database or weights needed.
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
@@ -44,7 +45,17 @@ class StartFormTest(unittest.TestCase):
     def setUp(self):
         from web import routes
         self.parse = routes._session_settings
-        routes.model_label = lambda *a, **k: "YOLOv8m"   # no weights needed
+        labels = {"yolov8m": "YOLOv8m", "rtdetr-l": "RT-DETR-L", "fusion": "YOLOv8m + RT-DETR-L"}
+        self.patches = [   # no weights needed
+            mock.patch.object(routes.detectors, "is_available", return_value=True),
+            mock.patch.object(routes.detectors, "label", side_effect=labels.get),
+        ]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in reversed(self.patches):
+            p.stop()
 
     def test_clamps_conf_and_rejects_unknown_rule(self):
         s = self.parse({"conf": "2", "scoring_rule": "bogus"})
@@ -55,6 +66,13 @@ class StartFormTest(unittest.TestCase):
     def test_keeps_valid_values(self):
         s = self.parse({"conf": "0.3", "scoring_rule": "center"})
         self.assertEqual((s["model"], s["conf"], s["scoring_rule"]), ("YOLOv8m", 0.3, "center"))
+
+    def test_model_choice_and_its_default_threshold(self):
+        s = self.parse({"model": "fusion"})
+        self.assertEqual((s["model_key"], s["model"]), ("fusion", "YOLOv8m + RT-DETR-L"))
+        self.assertEqual(s["conf"], 0.5)
+        self.assertEqual(self.parse({"model": "rtdetr-l"})["conf"], 0.55)
+        self.assertEqual(self.parse({"model": "bogus"})["model_key"], "yolov8m")
 
 
 class LabelsTest(unittest.TestCase):
